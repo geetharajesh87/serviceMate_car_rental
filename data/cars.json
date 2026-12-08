@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "name": "Basic Sedan",
+    "category": "sedan",
+    "available": true
+  },
+  {
+    "id": 2,
+    "name": "City SUV",
+    "category": "suv",
+    "available": true
+  }
+]
