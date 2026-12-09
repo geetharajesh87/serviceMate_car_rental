@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ServiceMate | Car Rental Assistant</title>
+  <style>
+    :root {
+      font: 14px/1.5 "Segoe UI", Arial, sans-serif;
+      color: #172b4d;
+      background: #f3f6fb;
+      --blue: #347fe5;
+      --muted: #738198;
+      --line: #e4eaf2;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      padding: 24px 14px;
+      color: #e7eefb;
+      background: #142944;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px;
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .brand-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border-radius: 9px;
+      color: #fff;
+      background: var(--blue);
+    }
+
+    .brand-icon svg,
+    .nav-item svg,
+    .chat-icon svg,
+    .send svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .nav-placeholder svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .section-label {
+      margin: 38px 10px 10px;
+      color: #9aacc5;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    .nav {
+      display: grid;
+      gap: 5px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 42px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 8px;
+      color: #c0cce0;
+      background: transparent;
+      text-align: left;
+    }
+
+    .nav-item.current {
+      color: #fff;
+      background: #285184;
+    }
+
+    .nav-placeholder {
+      cursor: default;
+    }
+
+    .profile {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: auto;
+      padding: 14px 5px 0;
+      border-top: 1px solid #29415f;
+    }
+
+    .avatar {
+      display: grid;
+      width: 32px;
+      height: 32px;
+      place-items: center;
+      border-radius: 50%;
+      color: #fff;
+      background: var(--blue);
+    }
+
+    .profile-name {
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .profile-label {
+      color: #9aacc5;
+      font-size: 10px;
+    }
+
+    main {
+      min-width: 0;
+      padding: 24px clamp(16px, 3vw, 42px);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+
+    .topbar strong {
+      font-size: 14px;
+    }
+
+    .topbar p {
+      margin: 2px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .status {
+      padding: 5px 9px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      color: var(--muted);
+      background: #fff;
+      font-size: 10px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(250px, .9fr);
+      gap: 16px;
+    }
+
+    .card {
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #fff;
+    }
+
+    .chat {
+      display: flex;
+      min-height: calc(100vh - 100px);
+      flex-direction: column;
+    }
+
+    .chat-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 15px 17px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .chat-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border-radius: 9px;
+      color: var(--blue);
+      background: #eaf2ff;
+    }
+
+    .chat-title {
+      font-weight: 700;
+    }
+
+    .subtext {
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .clear {
+      margin-left: auto;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: #526179;
+      background: #fff;
+      font-size: 10px;
+    }
+
+    .messages {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      padding: 18px;
+    }
+
+    .empty-hint {
+      margin: auto;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+
+    .message {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      max-width: 88%;
+    }
+
+    .message.user {
+      align-self: flex-end;
+      flex-direction: row-reverse;
+    }
+
+    .message-icon {
+      display: grid;
+      flex: 0 0 28px;
+      width: 28px;
+      height: 28px;
+      place-items: center;
+      border-radius: 50%;
+      color: var(--blue);
+      background: #eaf2ff;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .message.user .message-icon {
+      color: #fff;
+      background: #67a3f2;
+    }
+
+    .bubble {
+      padding: 9px 12px;
+      border-radius: 4px 10px 10px;
+      background: #f3f6fb;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .message.user .bubble {
+      border-radius: 10px 4px 10px 10px;
+      color: #fff;
+      background: var(--blue);
+    }
+
+    .bubble p {
+      margin: 0;
+    }
+
+    .bubble details {
+      margin-top: 8px;
+      border-top: 1px solid #e1e7ef;
+      padding-top: 6px;
+    }
+
+    .bubble summary {
+      color: var(--blue);
+      cursor: pointer;
+      font-size: 10px;
+    }
+
+    .bubble pre {
+      max-width: 65vw;
+      overflow: auto;
+      font-size: 10px;
+      white-space: pre-wrap;
+    }
+
+    .timestamp {
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+
+    .message.user .timestamp {
+      text-align: right;
+    }
+
+    .composer-wrap {
+      padding: 0 14px 12px;
+    }
+
+    .composer {
+      display: flex;
+      gap: 8px;
+      padding: 6px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+    }
+
+    .composer:focus-within {
+      border-color: #9bb9e7;
+    }
+
+    .composer input {
+      min-width: 0;
+      flex: 1;
+      padding: 5px 7px;
+      border: 0;
+      outline: 0;
+      font-size: 11px;
+    }
+
+    .send {
+      display: grid;
+      width: 38px;
+      height: 34px;
+      place-items: center;
+      border: 0;
+      border-radius: 7px;
+      color: #fff;
+      background: var(--blue);
+    }
+
+    .send:disabled {
+      opacity: .6;
+      cursor: wait;
+    }
+
+    .privacy {
+      margin-top: 6px;
+      color: var(--muted);
+      font-size: 9px;
+      text-align: center;
+    }
+
+    .right-column {
+      display: grid;
+      align-content: start;
+      gap: 14px;
+    }
+
+    .side-card {
+      padding: 15px;
+    }
+
+    .side-card h2 {
+      margin: 0 0 4px;
+      font-size: 13px;
+    }
+
+    .side-card>p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .memory-row,
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      color: #536179;
+      font-size: 10px;
+    }
+
+    .memory-row strong,
+    .status-row strong {
+      color: #526179;
+      font-weight: 600;
+      text-align: right;
+    }
+
+    .log-empty {
+      margin-top: 12px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: var(--muted);
+      background: #f8faff;
+      font-size: 10px;
+    }
+
+    .status-row strong {
+      color: #8793a5;
+      font-weight: 400;
+    }
+
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      color: #fff;
+      background: #203a5b;
+      font-size: 11px;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    @media (max-width: 760px) {
+      .app {
+        grid-template-columns: 66px minmax(0, 1fr);
+      }
+
+      .sidebar {
+        align-items: center;
+        padding: 18px 8px;
+      }
+
+      .brand {
+        padding: 0;
+      }
+
+      .brand-name,
+      .section-label,
+      .nav-label,
+      .profile-info {
+        display: none;
+      }
+
+      .nav {
+        margin-top: 28px;
+      }
+
+      .nav-item {
+        justify-content: center;
+        width: 44px;
+        padding: 0;
+      }
+
+      .profile {
+        justify-content: center;
+        width: 100%;
+      }
+
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .chat {
+        min-height: 65vh;
+      }
+
+      .right-column {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="Main navigation">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="m4 13 1.5-5A2 2 0 0 1 7.4 6.5h9.2A2 2 0 0 1 18.5 8l1.5 5v5h-3v-2H7v2H4v-5Z" />
+            <path d="M4.5 13h15M8 10h8" />
+          </svg>
+        </span>
+        <span class="brand-name">ServiceMate</span>
+      </div>
+      <div class="section-label">Car rental assistant</div>
+      <nav class="nav">
+        <button class="nav-item current" id="chat-nav" type="button" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path
+              d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.8A2.5 2.5 0 0 1 4 13.5v-8Z" />
+          </svg>
+          <span class="nav-label">Chat</span>
+        </button>
+        <div class="nav-item nav-placeholder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="4" y="5" width="16" height="16" rx="2" />
+            <path d="M8 3v4m8-4v4M4 10h16" />
+          </svg>
+          <span class="nav-label">My Rentals</span>
+        </div>
+        <div class="nav-item nav-placeholder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="m12 20-7-6.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7 6.5L12 20Z" />
+          </svg>
+          <span class="nav-label">Saved Cars</span>
+        </div>
+        <div class="nav-item nav-placeholder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.6 9a2.5 2.5 0 1 1 4.2 1.8c-1.1 1-1.8 1.2-1.8 2.7m0 3v.1" />
+          </svg>
+          <span class="nav-label">Help</span>
+        </div>
+        <div class="nav-item nav-placeholder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <circle cx="12" cy="8" r="3.5" />
+            <path d="M5 20a7 7 0 0 1 14 0" />
+          </svg>
+          <span class="nav-label">Profile</span>
+        </div>
+      </nav>
+      <div class="profile">
+        <div class="avatar">C</div>
+        <div class="profile-info">
+          <div class="profile-name">Customer</div>
+          <div class="profile-label">Car rental account</div>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div>
+          <strong>Welcome back!</strong>
+          <p>Ask. Plan. Book. Hit the road.</p>
+        </div>
+        <div class="status" id="model-status">Checking model...</div>
+      </header>
+
+      <div class="layout">
+        <section class="card chat" aria-label="Chat with ServiceMate">
+          <header class="chat-header">
+            <div class="chat-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path
+                  d="M4 4.5A3.5 3.5 0 0 1 7.5 1h9A3.5 3.5 0 0 1 20 4.5v7a3.5 3.5 0 0 1-3.5 3.5h-5l-5 4v-4.3A3.5 3.5 0 0 1 4 11.5v-7Z" />
+              </svg>
+            </div>
+            <div>
+              <div class="chat-title">Chat with ServiceMate</div>
+              <div class="subtext">Your AI car rental assistant</div>
+            </div>
+            <button class="clear" id="clear-chat" type="button">Clear Chat</button>
+          </header>
+          <div class="messages" id="messages" aria-live="polite">
+            <div class="empty-hint" id="empty-hint">Tell me your pickup location and rental dates to get started.</div>
+          </div>
+          <div class="composer-wrap">
+            <form class="composer" id="chat-form">
+              <input id="chat-input" type="text" autocomplete="off" aria-label="Message ServiceMate"
+                placeholder="Type your message here..." required>
+              <button class="send" id="send-button" type="submit" aria-label="Send message">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="m21 3-7.5 18-3.8-7.7L2 9.5 21 3Z" />
+                  <path d="m9.7 13.3 5-5" />
+                </svg>
+              </button>
+            </form>
+            <div class="privacy">I’ll ask before making or changing a reservation.</div>
+          </div>
+        </section>
+
+        <aside class="right-column" aria-label="Customer and system information">
+          <section class="card side-card">
+            <h2>Customer Memory</h2>
+            <p>No customer details have been saved.</p>
+            <div class="memory-row"><span>Preferred vehicle</span><strong>Not set</strong></div>
+            <div class="memory-row"><span>Preferred location</span><strong>Not set</strong></div>
+            <div class="memory-row"><span>Preferred time</span><strong>Not set</strong></div>
+          </section>
+
+          <section class="card side-card">
+            <h2>Tool Activity Log</h2>
+            <div class="log-empty" id="tool-log">No tool activity yet.</div>
+          </section>
+
+          <section class="card side-card">
+            <h2>System Status</h2>
+            <div class="status-row"><span>LLM Service</span><strong id="llm-status">Checking...</strong></div>
+            <div class="status-row"><span>Availability Tool</span><strong>Not connected</strong></div>
+            <div class="status-row"><span>Booking Tool</span><strong>Not connected</strong></div>
+            <div class="status-row"><span>Cancellation Tool</span><strong>Not connected</strong></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script>
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("chat-input");
+    const messages = document.getElementById("messages");
+    const history = [];
+    let toastTimer;
+    let pendingRequest = null;
+
+    function showToast(message) {
+      const toast = document.getElementById("toast");
+      toast.textContent = message;
+      toast.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
+    }
+
+    function addMessage(text, role, result) {
+      document.getElementById("empty-hint").hidden = true;
+      const row = document.createElement("div");
+      row.className = `message ${role}`;
+
+      const icon = document.createElement("div");
+      icon.className = "message-icon";
+      icon.textContent = role === "user" ? "C" : "S";
+
+      const content = document.createElement("div");
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      const paragraph = document.createElement("p");
+      paragraph.textContent = text;
+      bubble.append(paragraph);
+
+      if (result) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        const output = document.createElement("pre");
+        summary.textContent = "View structured output";
+        output.textContent = JSON.stringify(result, null, 2);
+        details.append(summary, output);
+        bubble.append(details);
+      }
+
+      const timestamp = document.createElement("div");
+      timestamp.className = "timestamp";
+      timestamp.textContent = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" }).format(new Date());
+      content.append(bubble, timestamp);
+      row.append(icon, content);
+      messages.append(row);
+      row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function clearChat() {
+      pendingRequest?.abort();
+      pendingRequest = null;
+      input.disabled = false;
+      document.getElementById("send-button").disabled = false;
+      messages.replaceChildren();
+      history.length = 0;
+      input.value = "";
+      document.getElementById("tool-log").textContent = "No tool activity yet.";
+      const hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.id = "empty-hint";
+      hint.textContent = "Tell me your pickup location and rental dates to get started.";
+      messages.append(hint);
+    }
+
+    document.getElementById("chat-nav").addEventListener("click", () => {
+      clearChat();
+      input.focus();
+    });
+
+    document.getElementById("clear-chat").addEventListener("click", clearChat);
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const message = input.value.trim();
+      if (!message) return;
+
+      addMessage(message, "user");
+      input.value = "";
+      input.disabled = true;
+      document.getElementById("send-button").disabled = true;
+      const request = new AbortController();
+      pendingRequest = request;
+
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message, history }),
+          signal: request.signal
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The assistant could not respond.");
+
+        addMessage(result.reply, "assistant", {
+          requests: result.requests,
+          prompt_version: result.prompt_version,
+          prompt_method: result.prompt_method,
+          model: result.model,
+          recovery_used: result.recovered
+        });
+        history.push({ role: "user", content: message }, { role: "assistant", content: result.reply });
+        if (history.length > 12) history.splice(0, history.length - 12);
+        document.getElementById("tool-log").textContent =
+          `LLM call · ${result.prompt_version} · ${result.prompt_method} · output validated`;
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          addMessage(`I couldn't get a response: ${error.message}`, "assistant");
+        }
+      } finally {
+        if (pendingRequest === request) {
+          pendingRequest = null;
+          input.disabled = false;
+          document.getElementById("send-button").disabled = false;
+          input.focus();
+        }
+      }
+    });
+
+    async function checkModel() {
+      try {
+        const response = await fetch("/api/health");
+        const status = await response.json();
+        if (!response.ok) throw new Error("Could not read model status.");
+        const label = status.available ? `Connected · ${status.model}` : `Unavailable · ${status.model}`;
+        document.getElementById("model-status").textContent = label;
+        document.getElementById("llm-status").textContent = status.available ? "Connected" : "Unavailable";
+      } catch {
+        document.getElementById("model-status").textContent = "Start the app server";
+        document.getElementById("llm-status").textContent = "Unavailable";
+      }
+    }
+
+    checkModel();
+  </script>
+</body>
+
+</html>
