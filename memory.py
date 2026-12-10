@@ -44,7 +44,6 @@ def read_customer_memory(customer_id):
 
 
 def save_customer_memory(customer_id, preferences):
-    """Save only supplied, non-empty preference fields."""
     clean = {
         key: str(value).strip()
         for key, value in preferences.items()
@@ -56,7 +55,6 @@ def save_customer_memory(customer_id, preferences):
     initialize_memory_db()
     with get_connection() as connection:
         connection.execute(
-            "INSERT OR IGNORE INTO customer_memory (customer_id) VALUES (?)",
             (customer_id,),
         )
         assignments = ", ".join(f"{key} = ?" for key in clean)
@@ -70,7 +68,6 @@ def save_customer_memory(customer_id, preferences):
 
 
 def forget_customer_memory(customer_id, preference_key=None):
-    """Delete all saved preferences or clear one supported preference."""
     initialize_memory_db()
     with get_connection() as connection:
         if preference_key is None:
