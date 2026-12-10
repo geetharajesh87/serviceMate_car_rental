@@ -10,6 +10,7 @@ import streamlit as st
 load_dotenv()
 
 from backend.agent import handle_message
+from backend.chat_service import DATA_DIR
 from backend.database import initialize_database
 from backend.llm import configured_model, is_configured
 from backend.memory import read_customer_memory

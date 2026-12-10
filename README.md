@@ -11,7 +11,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ollama pull gemma:latest
-streamlit run streamlit_app.py
+streamlit run backend/app.py
 ```
 
 The Streamlit app starts at the local URL shown in the terminal, usually
@@ -20,15 +20,6 @@ use a different installed model, or `OLLAMA_BASE_URL` to use another Ollama
 server. No API key is required and chat prompts stay on the configured Ollama
 server. The sample inventory is in `data/cars.json`; availability results are
 not location- or date-specific.
-
-The static browser UI can also be run with:
-
-```bash
-python -m backend.app
-```
-
-Open `http://127.0.0.1:8000`. Configure the same Ollama environment variables
-before starting the server.
 
 ## Architecture and agent lifecycle
 
