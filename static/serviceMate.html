@@ -587,7 +587,7 @@
                 </svg>
               </button>
             </form>
-            <div class="privacy">I’ll ask before making or changing a reservation.</div>
+            <div class="privacy">Booking and cancellation are not available in this demo.</div>
           </div>
         </section>
 
@@ -623,6 +623,10 @@
     const input = document.getElementById("chat-input");
     const messages = document.getElementById("messages");
     const history = [];
+    const sessionId = sessionStorage.getItem("servicemate-session") || crypto.randomUUID();
+    const customerId = sessionStorage.getItem("servicemate-customer") || crypto.randomUUID();
+    sessionStorage.setItem("servicemate-session", sessionId);
+    sessionStorage.setItem("servicemate-customer", customerId);
     let toastTimer;
     let pendingRequest = null;
 
@@ -707,7 +711,11 @@
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Session-ID": sessionId,
+            "X-Customer-ID": customerId
+          },
           body: JSON.stringify({ message, history }),
           signal: request.signal
         });
