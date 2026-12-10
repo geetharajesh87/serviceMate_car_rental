@@ -45,8 +45,29 @@ def save_customer_memory(customer_id, memory):
             ) VALUES (?, ?, ?, ?)
             """,
             [
-                (customer_id, key, value, updated_at)
+                (customer_id, key, value.strip(), updated_at)
                 for key, value in memory.items()
                 if isinstance(value, str) and value.strip()
             ],
         )
+    return read_customer_memory(customer_id)
+
+
+def forget_customer_memory(customer_id, preference_key=None):
+    if not customer_id:
+        raise ValueError("customer_id is required")
+    if preference_key is not None and preference_key not in PREFERENCE_KEYS:
+        raise ValueError(f"Unsupported preference key: {preference_key}")
+    initialize_database()
+    with get_connection() as connection:
+        if preference_key is None:
+            connection.execute(
+                "DELETE FROM customer_memory WHERE customer_id = ?",
+                (customer_id,),
+            )
+            return {"forgotten": "all"}
+        connection.execute(
+            "DELETE FROM customer_memory WHERE customer_id = ? AND preference_key = ?",
+            (customer_id, preference_key),
+        )
+    return {"forgotten": preference_key}
