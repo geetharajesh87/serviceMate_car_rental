@@ -9,8 +9,11 @@ from functools import wraps
 from pathlib import Path
 from uuid import uuid4
 
+
+# Project root directory
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# JSONL log file location
 LOG_FILE = Path(
     os.getenv(
         "SERVICEMATE_LOG_PATH",
@@ -20,7 +23,10 @@ LOG_FILE = Path(
 
 
 def write_log(event):
-    """Write one structured JSON event to the log file."""
+    """
+    Write one structured JSON event into execution.jsonl.
+    Each event is stored as a separate JSON line.
+    """
 
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(
@@ -35,17 +41,25 @@ def write_log(event):
 
         with LOG_FILE.open("a", encoding="utf-8") as file:
             file.write(
-                json.dumps(record, ensure_ascii=False) + "\n"
+                json.dumps(
+                    record,
+                    ensure_ascii=False,
+                    default=str
+                ) + "\n"
             )
 
     except OSError:
+        # Logging failures should not crash the application.
         logging.exception("Unable to write ServiceMate log")
 
-    
 
 def summarize_result(result):
+    """
+    Create a compact summary of tool execution results.
+    """
 
     if isinstance(result, dict):
+
         if "availableCars" in result:
             return {
                 "availableCars": result["availableCars"]
@@ -64,9 +78,11 @@ def summarize_result(result):
     return {"value": result}
 
 
-
 def logged_tool(tool_name):
-    """Decorator to measure and log tool execution."""
+    """
+    Decorator to log tool calls, inputs, results,
+    execution latency and success/failure status.
+    """
 
     def decorator(function):
 
@@ -75,19 +91,32 @@ def logged_tool(tool_name):
 
             started = time.perf_counter()
 
-            session_id = kwargs.pop("_session_id", "SESSION-UNKNOWN")
-            customer_id = kwargs.pop("_customer_id", "CUSTOMER-UNKNOWN")
+            # Extract internal logging information.
+            session_id = kwargs.pop(
+                "_session_id", "SESSION-UNKNOWN"
+            )
 
-            # Do not expose internal logging arguments to the tool.
-            inputs = dict(kwargs)
+            customer_id = kwargs.pop(
+                "_customer_id", "CUSTOMER-UNKNOWN"
+            )
+
+            # Capture positional and keyword arguments.
+            inputs = {
+                "args": list(args),
+                "kwargs": dict(kwargs)
+            }
 
             try:
+
+                # Execute the original tool.
                 result = function(*args, **kwargs)
 
                 latency = round(
-                    (time.perf_counter() - started) * 1000, 3
+                    (time.perf_counter() - started) * 1000,
+                    3
                 )
 
+                # Record successful execution.
                 write_log({
                     "sessionId": session_id,
                     "customerId": customer_id,
@@ -104,9 +133,11 @@ def logged_tool(tool_name):
             except Exception as error:
 
                 latency = round(
-                    (time.perf_counter() - started) * 1000, 3
+                    (time.perf_counter() - started) * 1000,
+                    3
                 )
 
+                # Record failed execution.
                 write_log({
                     "sessionId": session_id,
                     "customerId": customer_id,
@@ -119,6 +150,7 @@ def logged_tool(tool_name):
                     "error": str(error)[:200]
                 })
 
+                # Preserve original application error.
                 raise
 
         return wrapper
