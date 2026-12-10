@@ -1,16 +1,23 @@
 import html
+import sqlite3
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
 import streamlit as st
 
-from backend.chat_service import AgentOutputError, process_message
-from backend.llm_client import ModelUnavailableError, get_model_status
-from backend.prompts import WELCOME_MESSAGE
+from backend.chat_service import create_response
+from prompts import WELCOME_MESSAGE
 
 
 ROOT_DIR = Path(__file__).resolve().parent
 STYLESHEET = ROOT_DIR / "static" / "streamlit.css"
+
+
+def load_cars():
+    with DATA_FILE.open("r", encoding="utf-8") as file:
+        return json.load(file)
 
 
 def load_stylesheet():
@@ -19,10 +26,16 @@ def load_stylesheet():
 
 
 def initialize_state():
+    initialize_database()
+
     if "messages" not in st.session_state:
         st.session_state.messages = []
     if "memory" not in st.session_state:
-        st.session_state.memory = {}
+        st.session_state.memory = {
+            "preferred_vehicle": "Not set",
+            "preferred_location": "Not set",
+            "preferred_time": "Not set",
+        }
     if "tool_activity" not in st.session_state:
         st.session_state.tool_activity = "No tool activity yet."
     if "session_id" not in st.session_state:
@@ -49,10 +62,13 @@ def render_sidebar():
             unsafe_allow_html=True,
         )
 
+        st.text_input("Customer ID", key="customer_id")
+
 
 def render_chat():
     with st.container(border=True):
         header_left, header_right = st.columns([5, 1])
+
         with header_left:
             st.markdown(
                 """
@@ -66,14 +82,20 @@ def render_chat():
                 """,
                 unsafe_allow_html=True,
             )
+
         with header_right:
             if st.button("Clear Chat", key="clear_chat"):
                 st.session_state.messages = []
                 st.session_state.tool_activity = "No tool activity yet."
                 st.rerun()
 
-        st.markdown('<div style="height:1px;background:#e4eaf2;"></div>', unsafe_allow_html=True)
+        st.markdown(
+            '<div style="height:1px;background:#e4eaf2;"></div>',
+            unsafe_allow_html=True
+        )
+
         chat_body = st.container(height=500)
+
         with chat_body:
             if not st.session_state.messages:
                 st.markdown(
@@ -85,6 +107,7 @@ def render_chat():
                     role = message["role"]
                     avatar = "C" if role == "user" else "S"
                     content = html.escape(message["content"])
+
                     st.markdown(
                         f"""
                         <div class="chat-row {role}">
@@ -98,12 +121,14 @@ def render_chat():
         with st.container():
             with st.form("chat_form", clear_on_submit=True):
                 input_column, send_column = st.columns([8, 1])
+
                 with input_column:
                     prompt = st.text_input(
                         "Message",
                         placeholder="Type your message here...",
                         label_visibility="collapsed",
                     )
+
                 with send_column:
                     submitted = st.form_submit_button("➤")
 
@@ -114,51 +139,52 @@ def render_chat():
 
         if submitted and prompt.strip():
             message = prompt.strip()
-            history = st.session_state.messages[-8:]
             st.session_state.messages.append({"role": "user", "content": message})
-            try:
-                result = process_message(
-                    message,
-                    history=history,
-                    memory=st.session_state.memory,
-                    session_id=st.session_state.session_id,
-                    customer_id=st.session_state.customer_id,
-                )
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": result["reply"],
-                })
-                st.session_state.tool_activity = (
-                    f"{result['action']} · {result['model']}"
-                )
-            except (ModelUnavailableError, AgentOutputError, ValueError) as error:
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": f"I couldn't complete that request: {error}",
-                })
-                st.session_state.tool_activity = f"Request failed · {error}"
+            reply = create_response(message, cars, st.session_state.memory)
+            st.session_state.messages.append({"role": "assistant", "content": reply})
+            st.session_state.tool_activity = "Local availability check completed."
             st.rerun()
 
 
 def render_details(model_status):
     memory = st.session_state.memory
-    preferred_vehicle = html.escape(memory.get("preferred_vehicle", "Not set"))
-    preferred_location = html.escape(memory.get("preferred_location", "Not set"))
-    preferred_time = html.escape(memory.get("preferred_time", "Not set"))
-    llm_status = "Connected" if model_status["available"] else "Unavailable"
-    availability_tool_status = "Connected"
     st.markdown(
-        f"""
+        """
         <div class="status-card">
             <h3>Customer Memory</h3>
-            <p>Preferences saved in this session.</p>
-            <div class="memory-row"><span>Preferred vehicle</span><strong>{preferred_vehicle}</strong></div>
-            <div class="memory-row"><span>Preferred location</span><strong>{preferred_location}</strong></div>
-            <div class="memory-row"><span>Preferred time</span><strong>{preferred_time}</strong></div>
+            <p>No customer details have been saved.</p>
+            <div class="memory-row"><span>Preferred vehicle</span><strong>{html.escape(memory["preferred_vehicle"])}</strong></div>
+            <div class="memory-row"><span>Preferred location</span><strong>{html.escape(memory["preferred_location"])}</strong></div>
+            <div class="memory-row"><span>Preferred time</span><strong>{html.escape(memory["preferred_time"])}</strong></div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+    fields = {
+        "preferred_vehicle": "Preferred vehicle",
+        "preferred_location": "Preferred location",
+        "preferred_time": "Preferred time",
+    }
+
+    for key, label in fields.items():
+        col1, col2 = st.columns([3, 1])
+
+        with col1:
+            st.write(f"**{label}:** {memory[key]}")
+
+        with col2:
+            if memory[key] != "Not set":
+                if st.button("Forget", key=f"forget_{key}"):
+                    forget_memory(customer_id, key)
+                    st.session_state.memory[key] = "Not set"
+                    st.rerun()
+
+    if st.button("Forget All Memory", key="forget_all"):
+        forget_memory(customer_id)
+        st.session_state.memory = DEFAULT_MEMORY.copy()
+        st.rerun()
+
     st.markdown(
         f"""
         <div class="status-card">
@@ -168,6 +194,7 @@ def render_details(model_status):
         """,
         unsafe_allow_html=True,
     )
+
     st.markdown(
         f"""
         <div class="status-card">
@@ -186,17 +213,22 @@ def render_details(model_status):
 def render_app():
     initialize_state()
     st.markdown(f"<style>{load_stylesheet()}</style>", unsafe_allow_html=True)
-    model_status = get_model_status()
+    cars = load_cars()
 
     render_sidebar()
+
     st.markdown(
         '<p class="welcome-title">Welcome back!</p>'
         '<p class="welcome-subtitle">Ask. Plan. Book. Hit the road.</p>',
         unsafe_allow_html=True,
     )
 
-    chat_column, details_column = st.columns([1.75, 1], gap="medium")
+    chat_column, details_column = st.columns(
+        [1.75, 1],
+        gap="medium"
+    )
+
     with chat_column:
-        render_chat()
+        render_chat(cars)
     with details_column:
         render_details(model_status)
