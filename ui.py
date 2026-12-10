@@ -1,132 +1,28 @@
-
-import json
 import html
-import sqlite3
-import uuid
-from datetime import datetime, timezone
+import json
+import os
+import re
 from pathlib import Path
+from uuid import uuid4
 
 import streamlit as st
 
-from backend.chat_service import create_response
-from backend.logger import write_log
-from prompts import WELCOME_MESSAGE
-
+from backend.logger import logged_tool
+from backend.memory import (
+    forget_customer_memory,
+    initialize_memory_db,
+    read_customer_memory,
+    save_customer_memory,
+)
 
 ROOT_DIR = Path(__file__).resolve().parent
 DATA_FILE = ROOT_DIR / "data" / "cars.json"
 STYLESHEET = ROOT_DIR / "static" / "streamlit.css"
-DB_FILE = ROOT_DIR / "data" / "customer_memory.db"
+WELCOME_MESSAGE = (
+    "Welcome to ServiceMate! Tell me your pickup location and rental dates, "
+    "or ask me to show the available cars."
+)
 
-DEFAULT_MEMORY = {
-    "preferred_vehicle": "Not set",
-    "preferred_location": "Not set",
-    "preferred_time": "Not set",
-}
-
-
-# ---------------- DATABASE / CUSTOMER MEMORY ----------------
-
-def get_db_connection():
-    DB_FILE.parent.mkdir(parents=True, exist_ok=True)
-    return sqlite3.connect(DB_FILE)
-
-
-def initialize_database():
-    with get_db_connection() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS customer_memory (
-                customer_id TEXT NOT NULL,
-                memory_key TEXT NOT NULL,
-                memory_value TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (customer_id, memory_key)
-            )
-        """)
-
-
-def load_memory(customer_id):
-    memory = DEFAULT_MEMORY.copy()
-
-    with get_db_connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT memory_key, memory_value
-            FROM customer_memory
-            WHERE customer_id = ?
-            """,
-            (customer_id,)
-        ).fetchall()
-
-    for key, value in rows:
-        if key in memory:
-            memory[key] = value
-
-    return memory
-
-
-def save_memory(customer_id, memory):
-    with get_db_connection() as conn:
-        for key, value in memory.items():
-            if key not in DEFAULT_MEMORY:
-                continue
-
-            if value and value != "Not set":
-                conn.execute(
-                    """
-                    INSERT INTO customer_memory
-                    (customer_id, memory_key, memory_value, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(customer_id, memory_key)
-                    DO UPDATE SET
-                        memory_value = excluded.memory_value,
-                        updated_at = excluded.updated_at
-                    """,
-                    (
-                        customer_id,
-                        key,
-                        str(value),
-                        datetime.now(timezone.utc).isoformat()
-                    )
-                )
-
-
-def forget_memory(customer_id, memory_key=None):
-    with get_db_connection() as conn:
-        if memory_key:
-            conn.execute(
-                """
-                DELETE FROM customer_memory
-                WHERE customer_id = ? AND memory_key = ?
-                """,
-                (customer_id, memory_key)
-            )
-        else:
-            conn.execute(
-                "DELETE FROM customer_memory WHERE customer_id = ?",
-                (customer_id,)
-            )
-
-
-# ---------------- LOGGING ----------------
-
-def log_chat_event(customer_id, session_id, message, status):
-    event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "eventId": str(uuid.uuid4()),
-        "sessionId": session_id,
-        "customerId": customer_id,
-        "eventType": "CHAT_INTERACTION",
-        "input": {
-            "message": message
-        },
-        "status": status
-    }
-
-    write_log(event)
-
-
-# ---------------- EXISTING APPLICATION FUNCTIONS ----------------
 
 def load_cars():
     with DATA_FILE.open("r", encoding="utf-8") as file:
@@ -139,25 +35,101 @@ def load_stylesheet():
 
 
 def initialize_state():
-    initialize_database()
-
+    initialize_memory_db()
     if "messages" not in st.session_state:
         st.session_state.messages = []
-
     if "customer_id" not in st.session_state:
-        st.session_state.customer_id = "CUSTOMER-001"
-
+        # Stable demo ID makes preferences available after an app restart.
+        st.session_state.customer_id = (
+            os.getenv("SERVICEMATE_DEMO_CUSTOMER_ID", "demo-customer-001").strip()
+            or "demo-customer-001"
+        )
     if "session_id" not in st.session_state:
-        st.session_state.session_id = str(uuid.uuid4())
-
-    customer_id = st.session_state.customer_id
-
-    if st.session_state.get("memory_customer_id") != customer_id:
-        st.session_state.memory = load_memory(customer_id)
-        st.session_state.memory_customer_id = customer_id
-
+        st.session_state.session_id = str(uuid4())
     if "tool_activity" not in st.session_state:
         st.session_state.tool_activity = "No tool activity yet."
+    st.session_state.memory = read_customer_memory(st.session_state.customer_id)
+
+
+@logged_tool("listCars")
+def list_cars_tool(cars):
+    return cars
+
+
+@logged_tool("saveCustomerMemory")
+def save_memory_tool(customer_id, preferences):
+    return save_customer_memory(customer_id, preferences)
+
+
+@logged_tool("forgetCustomerMemory")
+def forget_memory_tool(customer_id, preference_key=None):
+    return forget_customer_memory(customer_id, preference_key)
+
+
+def extract_preferences(message):
+    """Extract only simple preference values explicitly stated by the user."""
+    text = message.lower()
+    preferences = {}
+
+    vehicle_match = re.search(r"\b(suvs?|sedans?|hatchbacks?|electric cars?)\b", text)
+    if vehicle_match:
+        vehicle = vehicle_match.group(1)
+        preferences["preferred_vehicle"] = vehicle.upper() if vehicle.startswith("suv") else vehicle.title()
+
+    location_match = re.search(
+        r"\b(?:in|at)\s+([a-z][a-z .'-]{1,35}?)(?=[,.!?]|\s+(?:for|from|on|during)\b|$)",
+        message,
+        flags=re.IGNORECASE,
+    )
+    if location_match:
+        preferences["preferred_location"] = location_match.group(1).strip().title()
+
+    time_match = re.search(r"\b(morning|afternoon|evening|night)\b", text)
+    if time_match:
+        preferences["preferred_time"] = time_match.group(1).title()
+
+    return preferences
+
+
+def create_response(message, cars, customer_id, session_id):
+    text = message.lower()
+    metadata = {"_session_id": session_id, "_customer_id": customer_id}
+
+    # Forget commands must be explicit.
+    if any(word in text for word in ("forget", "delete my memory", "clear my memory")):
+        key = None
+        if "vehicle" in text or "car preference" in text:
+            key = "preferred_vehicle"
+        elif "location" in text:
+            key = "preferred_location"
+        elif "time" in text:
+            key = "preferred_time"
+        result = forget_memory_tool(customer_id, preference_key=key, **metadata)
+        current = read_customer_memory(customer_id)
+        st.session_state.memory = current
+        return "I've forgotten your saved preferences." if key is None else f"I've forgotten your saved {key.replace('_', ' ')}."
+
+    # Save only when the customer asks ServiceMate to remember/store/save.
+    if any(word in text for word in ("remember", "save my preference", "store my preference")):
+        preferences = extract_preferences(message)
+        if not preferences:
+            return "What preference would you like me to remember? You can specify a vehicle, location, or preferred time."
+        save_memory_tool(customer_id, preferences, **metadata)
+        st.session_state.memory = read_customer_memory(customer_id)
+        return "I've saved your preference for future conversations."
+
+    if any(word in text for word in ("available", "show cars", "list cars", "what cars", "which cars")):
+        available = [car for car in list_cars_tool(cars, **metadata) if car.get("available")]
+        if not available:
+            return "There are currently no available cars in the local catalogue."
+        lines = [f"{car.get('name', 'Car')} ({car.get('category', 'category')})" for car in available]
+        return "Available cars:\n" + "\n".join(f"• {line}" for line in lines)
+
+    return (
+        "I can show the available cars and remember your rental preferences. "
+        "For example, ask 'show available cars' or 'remember that I prefer SUVs'. "
+        "You can also say 'forget my memory' to delete saved preferences."
+    )
 
 
 def render_sidebar():
@@ -178,13 +150,10 @@ def render_sidebar():
             unsafe_allow_html=True,
         )
 
-        st.text_input("Customer ID", key="customer_id")
-
 
 def render_chat(cars):
     with st.container(border=True):
         header_left, header_right = st.columns([5, 1])
-
         with header_left:
             st.markdown(
                 """
@@ -198,20 +167,14 @@ def render_chat(cars):
                 """,
                 unsafe_allow_html=True,
             )
-
         with header_right:
             if st.button("Clear Chat", key="clear_chat"):
                 st.session_state.messages = []
                 st.session_state.tool_activity = "No tool activity yet."
                 st.rerun()
 
-        st.markdown(
-            '<div style="height:1px;background:#e4eaf2;"></div>',
-            unsafe_allow_html=True
-        )
-
+        st.markdown('<div style="height:1px;background:#e4eaf2;"></div>', unsafe_allow_html=True)
         chat_body = st.container(height=500)
-
         with chat_body:
             if not st.session_state.messages:
                 st.markdown(
@@ -223,31 +186,23 @@ def render_chat(cars):
                     role = message["role"]
                     avatar = "C" if role == "user" else "S"
                     content = html.escape(message["content"])
-
                     st.markdown(
-                        f"""
-                        <div class="chat-row {role}">
-                            <div class="chat-avatar">{avatar}</div>
-                            <div class="chat-bubble">{content}</div>
-                        </div>
-                        """,
+                        f'<div class="chat-row {role}"><div class="chat-avatar">{avatar}</div>'
+                        f'<div class="chat-bubble">{content}</div></div>',
                         unsafe_allow_html=True,
                     )
 
         with st.container():
             with st.form("chat_form", clear_on_submit=True):
                 input_column, send_column = st.columns([8, 1])
-
                 with input_column:
                     prompt = st.text_input(
                         "Message",
                         placeholder="Type your message here...",
                         label_visibility="collapsed",
                     )
-
                 with send_column:
                     submitted = st.form_submit_button("➤")
-
             st.markdown(
                 '<p class="privacy-note">I’ll ask before making or changing a reservation.</p>',
                 unsafe_allow_html=True,
@@ -255,91 +210,50 @@ def render_chat(cars):
 
         if submitted and prompt.strip():
             message = prompt.strip()
-
-            st.session_state.messages.append(
-                {"role": "user", "content": message}
-            )
-
+            st.session_state.messages.append({"role": "user", "content": message})
             try:
                 reply = create_response(
                     message,
                     cars,
-                    st.session_state.memory
-                )
-
-                # Save any memory changes made by create_response()
-                save_memory(
-                    st.session_state.customer_id,
-                    st.session_state.memory
-                )
-
-                log_chat_event(
                     st.session_state.customer_id,
                     st.session_state.session_id,
-                    message,
-                    "SUCCESS"
                 )
-
-                st.session_state.messages.append(
-                    {"role": "assistant", "content": str(reply)}
-                )
-
-                st.session_state.tool_activity = "Chat execution completed."
-
-            except Exception as error:
-                log_chat_event(
-                    st.session_state.customer_id,
-                    st.session_state.session_id,
-                    message,
-                    "FAILED"
-                )
-
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": "Sorry, something went wrong. Please try again."
-                })
-
-                st.session_state.tool_activity = "Chat execution failed."
-                print(f"Chat error: {error}")
-
+                st.session_state.tool_activity = "Tool call completed. See logs/execution.jsonl."
+            except Exception:
+                reply = "I couldn't complete that request. Please try again."
+                st.session_state.tool_activity = "Tool call failed. See logs/execution.jsonl."
+            st.session_state.messages.append({"role": "assistant", "content": reply})
             st.rerun()
 
 
 def render_details():
     memory = st.session_state.memory
-    customer_id = st.session_state.customer_id
-
+    values = {
+        "preferred_vehicle": "Not set",
+        "preferred_location": "Not set",
+        "preferred_time": "Not set",
+    }
+    values.update(memory)
     st.markdown(
-        """
+        f"""
         <div class="status-card">
             <h3>Customer Memory</h3>
+            <p>{'Saved preferences are available across app restarts.' if memory else 'No customer details have been saved.'}</p>
+            <div class="memory-row"><span>Preferred vehicle</span><strong>{html.escape(values['preferred_vehicle'])}</strong></div>
+            <div class="memory-row"><span>Preferred location</span><strong>{html.escape(values['preferred_location'])}</strong></div>
+            <div class="memory-row"><span>Preferred time</span><strong>{html.escape(values['preferred_time'])}</strong></div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-    fields = {
-        "preferred_vehicle": "Preferred vehicle",
-        "preferred_location": "Preferred location",
-        "preferred_time": "Preferred time",
-    }
-
-    for key, label in fields.items():
-        col1, col2 = st.columns([3, 1])
-
-        with col1:
-            st.write(f"**{label}:** {memory[key]}")
-
-        with col2:
-            if memory[key] != "Not set":
-                if st.button("Forget", key=f"forget_{key}"):
-                    forget_memory(customer_id, key)
-                    st.session_state.memory[key] = "Not set"
-                    st.rerun()
-
-    if st.button("Forget All Memory", key="forget_all"):
-        forget_memory(customer_id)
-        st.session_state.memory = DEFAULT_MEMORY.copy()
+    if st.button("Forget Memory", key="forget_memory", type="secondary"):
+        forget_memory_tool(
+            st.session_state.customer_id,
+            _session_id=st.session_state.session_id,
+            _customer_id=st.session_state.customer_id,
+        )
+        st.session_state.memory = {}
+        st.success("Saved customer preferences have been deleted.")
         st.rerun()
 
     st.markdown(
@@ -351,15 +265,13 @@ def render_details():
         """,
         unsafe_allow_html=True,
     )
-
     st.markdown(
         """
         <div class="status-card">
             <h3>System Status</h3>
-            <div class="status-row"><span>LLM Service</span><strong>Unavailable</strong></div>
-            <div class="status-row"><span>Availability Tool</span><strong>Not connected</strong></div>
-            <div class="status-row"><span>Booking Tool</span><strong>Not connected</strong></div>
-            <div class="status-row"><span>Cancellation Tool</span><strong>Not connected</strong></div>
+            <div class="status-row"><span>LLM Service</span><strong>Not configured in this Streamlit flow</strong></div>
+            <div class="status-row"><span>Availability Tool</span><strong>Local car catalogue</strong></div>
+            <div class="status-row"><span>Memory</span><strong>SQLite</strong></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -368,29 +280,18 @@ def render_details():
 
 def render_app():
     initialize_state()
-
-    st.markdown(
-        f"<style>{load_stylesheet()}</style>",
-        unsafe_allow_html=True
-    )
-
+    st.markdown(f"<style>{load_stylesheet()}</style>", unsafe_allow_html=True)
     cars = load_cars()
 
     render_sidebar()
-
     st.markdown(
         '<p class="welcome-title">Welcome back!</p>'
         '<p class="welcome-subtitle">Ask. Plan. Book. Hit the road.</p>',
         unsafe_allow_html=True,
     )
 
-    chat_column, details_column = st.columns(
-        [1.75, 1],
-        gap="medium"
-    )
-
+    chat_column, details_column = st.columns([1.75, 1], gap="medium")
     with chat_column:
         render_chat(cars)
-
     with details_column:
         render_details()
