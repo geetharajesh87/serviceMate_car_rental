@@ -252,21 +252,43 @@ def write_case_evaluation(event: Dict[str, Any]) -> None:
     write_log({**event, "eventType": "CASE_EVALUATION", "status": outcome})
 
 
-def read_all_logs() -> List[Dict[str, Any]]:
+def _read_log_records(limit: Optional[int] = None) -> List[Dict[str, Any]]:
     if not LOG_FILE.exists():
         return []
+
+    records = deque(maxlen=limit) if limit is not None else []
+    malformed_lines = []
     with LOG_FILE.open("r", encoding="utf-8") as file:
-        return [json.loads(line) for line in file if line.strip()]
+        for line_number, line in enumerate(file, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                malformed_lines.append(line_number)
+                continue
+            if not isinstance(record, dict):
+                malformed_lines.append(line_number)
+                continue
+            records.append(record)
+
+    if malformed_lines:
+        logging.warning(
+            "Skipped malformed structured log entries in %s at lines %s",
+            LOG_FILE,
+            ", ".join(str(line_number) for line_number in malformed_lines),
+        )
+    return list(records)
+
+
+def read_all_logs() -> List[Dict[str, Any]]:
+    return _read_log_records()
 
 
 def read_recent_logs(limit: int = 25) -> List[Dict[str, Any]]:
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError("limit must be a positive integer")
-    if not LOG_FILE.exists():
-        return []
-    with LOG_FILE.open("r", encoding="utf-8") as file:
-        lines = deque((line for line in file if line.strip()), maxlen=limit)
-    return [json.loads(line) for line in lines]
+    return _read_log_records(limit)
 
 
 def sanitize_log_text(

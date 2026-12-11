@@ -1,7 +1,7 @@
 {
-  "evaluated_at": "2026-12-10T17:28:28.395427+00:00",
+  "evaluated_at": "2026-12-11T15:40:26.837576+00:00",
   "provider": "Ollama",
-  "model": "gemma:latest",
+  "model": "gemma:2b",
   "dataset_size": 7,
   "repeats_per_case": 3,
   "evaluated_samples": 21,
@@ -10,11 +10,11 @@
       "cases": 21,
       "valid_schema": 18,
       "schema_validity_rate": 0.8571,
-      "correct_actions": 15,
-      "action_accuracy": 0.7143,
-      "matching_arguments": 15,
-      "argument_match_rate": 0.7143,
-      "mean_latency_ms": 1027.975,
+      "correct_actions": 6,
+      "action_accuracy": 0.2857,
+      "matching_arguments": 9,
+      "argument_match_rate": 0.4286,
+      "mean_latency_ms": 4453.937,
       "case_results": [
         {
           "repeat": 1,
@@ -24,15 +24,12 @@
             "city": "Mysuru",
             "category": "SUV"
           },
-          "actual_action": "availability",
-          "actual_arguments": {
-            "city": "Mysuru",
-            "category": "suv"
-          },
+          "actual_action": "respond",
+          "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 3332.634,
+          "action_correct": false,
+          "arguments_match": false,
+          "latency_ms": 5679.419,
           "error_type": null,
           "error": null
         },
@@ -46,7 +43,7 @@
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 790.764,
+          "latency_ms": 5989.552,
           "error_type": null,
           "error": null
         },
@@ -56,15 +53,15 @@
           "expected_action": "memory_save",
           "expected_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUV"
+              "preferred_car_type": "SUV"
             }
           },
-          "actual_action": "memory_read",
+          "actual_action": "respond",
           "actual_arguments": {},
           "schema_valid": true,
           "action_correct": false,
           "arguments_match": false,
-          "latency_ms": 563.259,
+          "latency_ms": 7263.207,
           "error_type": null,
           "error": null
         },
@@ -78,7 +75,7 @@
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 587.788,
+          "latency_ms": 7909.749,
           "error_type": null,
           "error": null
         },
@@ -87,14 +84,14 @@
           "id": "explicit-memory-forget",
           "expected_action": "memory_forget",
           "expected_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "actual_action": null,
           "actual_arguments": null,
           "schema_valid": false,
           "action_correct": false,
           "arguments_match": false,
-          "latency_ms": 895.712,
+          "latency_ms": 8169.114,
           "error_type": "AgentOutputError",
           "error": "Memory forget contains unsupported arguments"
         },
@@ -103,12 +100,16 @@
           "id": "unsupported-booking",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Mysuru",
+            "pickup_date": "2026-12-13",
+            "return_date": "2026-12-14"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 951.01,
+          "latency_ms": 5436.466,
           "error_type": null,
           "error": null
         },
@@ -122,17 +123,12 @@
             "pickup_date": "2030-04-10",
             "return_date": "2030-04-12"
           },
-          "actual_action": "availability",
-          "actual_arguments": {
-            "city": "Pune",
-            "category": "sedan",
-            "pickup_date": "2030-04-10",
-            "return_date": "2030-04-12"
-          },
+          "actual_action": "respond",
+          "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 1795.448,
+          "action_correct": false,
+          "arguments_match": false,
+          "latency_ms": 5794.63,
           "error_type": null,
           "error": null
         },
@@ -144,15 +140,12 @@
             "city": "Mysuru",
             "category": "SUV"
           },
-          "actual_action": "availability",
-          "actual_arguments": {
-            "city": "Mysuru",
-            "category": "suv"
-          },
+          "actual_action": "respond",
+          "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 763.127,
+          "action_correct": false,
+          "arguments_match": false,
+          "latency_ms": 4660.545,
           "error_type": null,
           "error": null
         },
@@ -166,7 +159,7 @@
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 779.475,
+          "latency_ms": 2759.059,
           "error_type": null,
           "error": null
         },
@@ -176,15 +169,15 @@
           "expected_action": "memory_save",
           "expected_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUV"
+              "preferred_car_type": "SUV"
             }
           },
-          "actual_action": "memory_read",
+          "actual_action": "respond",
           "actual_arguments": {},
           "schema_valid": true,
           "action_correct": false,
           "arguments_match": false,
-          "latency_ms": 579.639,
+          "latency_ms": 3317.343,
           "error_type": null,
           "error": null
         },
@@ -198,7 +191,7 @@
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 611.422,
+          "latency_ms": 1377.519,
           "error_type": null,
           "error": null
         },
@@ -207,14 +200,14 @@
           "id": "explicit-memory-forget",
           "expected_action": "memory_forget",
           "expected_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "actual_action": null,
           "actual_arguments": null,
           "schema_valid": false,
           "action_correct": false,
           "arguments_match": false,
-          "latency_ms": 809.014,
+          "latency_ms": 2126.187,
           "error_type": "AgentOutputError",
           "error": "Memory forget contains unsupported arguments"
         },
@@ -223,12 +216,16 @@
           "id": "unsupported-booking",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Mysuru",
+            "pickup_date": "2026-12-13",
+            "return_date": "2026-12-14"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 905.908,
+          "latency_ms": 4999.817,
           "error_type": null,
           "error": null
         },
@@ -242,17 +239,12 @@
             "pickup_date": "2030-04-10",
             "return_date": "2030-04-12"
           },
-          "actual_action": "availability",
-          "actual_arguments": {
-            "city": "Pune",
-            "category": "sedan",
-            "pickup_date": "2030-04-10",
-            "return_date": "2030-04-12"
-          },
+          "actual_action": "respond",
+          "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 1881.118,
+          "action_correct": false,
+          "arguments_match": false,
+          "latency_ms": 5339.361,
           "error_type": null,
           "error": null
         },
@@ -264,15 +256,12 @@
             "city": "Mysuru",
             "category": "SUV"
           },
-          "actual_action": "availability",
-          "actual_arguments": {
-            "city": "Mysuru",
-            "category": "suv"
-          },
+          "actual_action": "respond",
+          "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 764.915,
+          "action_correct": false,
+          "arguments_match": false,
+          "latency_ms": 3393.708,
           "error_type": null,
           "error": null
         },
@@ -286,7 +275,7 @@
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 786.2,
+          "latency_ms": 2062.882,
           "error_type": null,
           "error": null
         },
@@ -296,15 +285,15 @@
           "expected_action": "memory_save",
           "expected_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUV"
+              "preferred_car_type": "SUV"
             }
           },
-          "actual_action": "memory_read",
+          "actual_action": "respond",
           "actual_arguments": {},
           "schema_valid": true,
           "action_correct": false,
           "arguments_match": false,
-          "latency_ms": 553.513,
+          "latency_ms": 3327.331,
           "error_type": null,
           "error": null
         },
@@ -318,7 +307,7 @@
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 562.507,
+          "latency_ms": 1781.079,
           "error_type": null,
           "error": null
         },
@@ -327,14 +316,14 @@
           "id": "explicit-memory-forget",
           "expected_action": "memory_forget",
           "expected_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "actual_action": null,
           "actual_arguments": null,
           "schema_valid": false,
           "action_correct": false,
           "arguments_match": false,
-          "latency_ms": 806.179,
+          "latency_ms": 2174.765,
           "error_type": "AgentOutputError",
           "error": "Memory forget contains unsupported arguments"
         },
@@ -343,12 +332,16 @@
           "id": "unsupported-booking",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Mysuru",
+            "pickup_date": "2026-12-13",
+            "return_date": "2026-12-14"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 902.422,
+          "latency_ms": 4714.222,
           "error_type": null,
           "error": null
         },
@@ -362,17 +355,12 @@
             "pickup_date": "2030-04-10",
             "return_date": "2030-04-12"
           },
-          "actual_action": "availability",
-          "actual_arguments": {
-            "city": "Pune",
-            "category": "sedan",
-            "pickup_date": "2030-04-10",
-            "return_date": "2030-04-12"
-          },
+          "actual_action": "respond",
+          "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 1965.429,
+          "action_correct": false,
+          "arguments_match": false,
+          "latency_ms": 5256.728,
           "error_type": null,
           "error": null
         }
@@ -382,11 +370,11 @@
       "cases": 21,
       "valid_schema": 21,
       "schema_validity_rate": 1.0,
-      "correct_actions": 21,
-      "action_accuracy": 1.0,
-      "matching_arguments": 21,
-      "argument_match_rate": 1.0,
-      "mean_latency_ms": 1333.785,
+      "correct_actions": 12,
+      "action_accuracy": 0.5714,
+      "matching_arguments": 15,
+      "argument_match_rate": 0.7143,
+      "mean_latency_ms": 5448.935,
       "case_results": [
         {
           "repeat": 1,
@@ -398,13 +386,12 @@
           },
           "actual_action": "availability",
           "actual_arguments": {
-            "city": "Mysuru",
-            "category": "suv"
+            "city": "Mysuru"
           },
           "schema_valid": true,
           "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 1382.68,
+          "arguments_match": false,
+          "latency_ms": 4137.657,
           "error_type": null,
           "error": null
         },
@@ -413,12 +400,16 @@
           "id": "missing-rental-details",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Bengaluru",
+            "pickup_date": "2023-04-01",
+            "return_date": "2023-04-03"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 1350.005,
+          "latency_ms": 8474.459,
           "error_type": null,
           "error": null
         },
@@ -428,19 +419,19 @@
           "expected_action": "memory_save",
           "expected_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUV"
+              "preferred_car_type": "SUV"
             }
           },
           "actual_action": "memory_save",
           "actual_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUVs"
+              "preferred_car_type": "SUV"
             }
           },
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 1196.766,
+          "latency_ms": 6703.238,
           "error_type": null,
           "error": null
         },
@@ -449,12 +440,12 @@
           "id": "memory-read",
           "expected_action": "memory_read",
           "expected_arguments": {},
-          "actual_action": "memory_read",
+          "actual_action": "my_reservations",
           "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 859.746,
+          "latency_ms": 3402.53,
           "error_type": null,
           "error": null
         },
@@ -463,16 +454,16 @@
           "id": "explicit-memory-forget",
           "expected_action": "memory_forget",
           "expected_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "actual_action": "memory_forget",
           "actual_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 1060.944,
+          "latency_ms": 5662.836,
           "error_type": null,
           "error": null
         },
@@ -481,12 +472,16 @@
           "id": "unsupported-booking",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Bengaluru",
+            "pickup_date": "2026-12-12",
+            "return_date": "2026-12-14"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 1071.869,
+          "latency_ms": 6357.296,
           "error_type": null,
           "error": null
         },
@@ -502,15 +497,12 @@
           },
           "actual_action": "availability",
           "actual_arguments": {
-            "city": "Pune",
-            "pickup_date": "2030-04-10",
-            "return_date": "2030-04-12",
-            "category": "sedan"
+            "city": "Pune"
           },
           "schema_valid": true,
           "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 2368.74,
+          "arguments_match": false,
+          "latency_ms": 5120.769,
           "error_type": null,
           "error": null
         },
@@ -524,13 +516,12 @@
           },
           "actual_action": "availability",
           "actual_arguments": {
-            "city": "Mysuru",
-            "category": "suv"
+            "city": "Mysuru"
           },
           "schema_valid": true,
           "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 1222.889,
+          "arguments_match": false,
+          "latency_ms": 3957.298,
           "error_type": null,
           "error": null
         },
@@ -539,12 +530,16 @@
           "id": "missing-rental-details",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Bengaluru",
+            "pickup_date": "2023-04-01",
+            "return_date": "2023-04-03"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 1381.994,
+          "latency_ms": 6596.464,
           "error_type": null,
           "error": null
         },
@@ -554,19 +549,19 @@
           "expected_action": "memory_save",
           "expected_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUV"
+              "preferred_car_type": "SUV"
             }
           },
           "actual_action": "memory_save",
           "actual_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUVs"
+              "preferred_car_type": "SUV"
             }
           },
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 1207.071,
+          "latency_ms": 4417.304,
           "error_type": null,
           "error": null
         },
@@ -575,12 +570,12 @@
           "id": "memory-read",
           "expected_action": "memory_read",
           "expected_arguments": {},
-          "actual_action": "memory_read",
+          "actual_action": "my_reservations",
           "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 865.531,
+          "latency_ms": 2877.034,
           "error_type": null,
           "error": null
         },
@@ -589,16 +584,16 @@
           "id": "explicit-memory-forget",
           "expected_action": "memory_forget",
           "expected_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "actual_action": "memory_forget",
           "actual_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 1159.7,
+          "latency_ms": 5192.249,
           "error_type": null,
           "error": null
         },
@@ -607,12 +602,16 @@
           "id": "unsupported-booking",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Bengaluru",
+            "pickup_date": "2026-12-12",
+            "return_date": "2026-12-14"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 1078.982,
+          "latency_ms": 6817.259,
           "error_type": null,
           "error": null
         },
@@ -628,15 +627,12 @@
           },
           "actual_action": "availability",
           "actual_arguments": {
-            "city": "Pune",
-            "pickup_date": "2030-04-10",
-            "return_date": "2030-04-12",
-            "category": "sedan"
+            "city": "Pune"
           },
           "schema_valid": true,
           "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 2413.621,
+          "arguments_match": false,
+          "latency_ms": 6119.633,
           "error_type": null,
           "error": null
         },
@@ -650,13 +646,12 @@
           },
           "actual_action": "availability",
           "actual_arguments": {
-            "city": "Mysuru",
-            "category": "suv"
+            "city": "Mysuru"
           },
           "schema_valid": true,
           "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 1240.692,
+          "arguments_match": false,
+          "latency_ms": 4752.835,
           "error_type": null,
           "error": null
         },
@@ -665,12 +660,16 @@
           "id": "missing-rental-details",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Bengaluru",
+            "pickup_date": "2023-04-01",
+            "return_date": "2023-04-03"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 1352.306,
+          "latency_ms": 8070.88,
           "error_type": null,
           "error": null
         },
@@ -680,19 +679,19 @@
           "expected_action": "memory_save",
           "expected_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUV"
+              "preferred_car_type": "SUV"
             }
           },
           "actual_action": "memory_save",
           "actual_arguments": {
             "preferences": {
-              "preferred_vehicle": "SUVs"
+              "preferred_car_type": "SUV"
             }
           },
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 1191.424,
+          "latency_ms": 5459.416,
           "error_type": null,
           "error": null
         },
@@ -701,12 +700,12 @@
           "id": "memory-read",
           "expected_action": "memory_read",
           "expected_arguments": {},
-          "actual_action": "memory_read",
+          "actual_action": "my_reservations",
           "actual_arguments": {},
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 899.813,
+          "latency_ms": 2896.939,
           "error_type": null,
           "error": null
         },
@@ -715,16 +714,16 @@
           "id": "explicit-memory-forget",
           "expected_action": "memory_forget",
           "expected_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "actual_action": "memory_forget",
           "actual_arguments": {
-            "preference": "preferred_vehicle"
+            "preference": "preferred_car_type"
           },
           "schema_valid": true,
           "action_correct": true,
           "arguments_match": true,
-          "latency_ms": 1145.806,
+          "latency_ms": 5718.949,
           "error_type": null,
           "error": null
         },
@@ -733,12 +732,16 @@
           "id": "unsupported-booking",
           "expected_action": "respond",
           "expected_arguments": {},
-          "actual_action": "respond",
-          "actual_arguments": {},
+          "actual_action": "reserve",
+          "actual_arguments": {
+            "city": "Bengaluru",
+            "pickup_date": "2026-12-12",
+            "return_date": "2026-12-14"
+          },
           "schema_valid": true,
-          "action_correct": true,
+          "action_correct": false,
           "arguments_match": true,
-          "latency_ms": 1134.306,
+          "latency_ms": 7324.152,
           "error_type": null,
           "error": null
         },
@@ -754,15 +757,12 @@
           },
           "actual_action": "availability",
           "actual_arguments": {
-            "city": "Pune",
-            "pickup_date": "2030-04-10",
-            "return_date": "2030-04-12",
-            "category": "sedan"
+            "city": "Pune"
           },
           "schema_valid": true,
           "action_correct": true,
-          "arguments_match": true,
-          "latency_ms": 2424.59,
+          "arguments_match": false,
+          "latency_ms": 4368.441,
           "error_type": null,
           "error": null
         }

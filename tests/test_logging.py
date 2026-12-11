@@ -16,6 +16,7 @@ from backend.logger import (
     log_event,
     memory_usage_count,
     reset_tool_circuit_breakers,
+    read_all_logs,
     read_recent_logs,
     retry_count,
     sanitize_log_text,
@@ -121,6 +122,23 @@ class StructuredLoggingTests(unittest.TestCase):
         self.assertIn("2030-06-20", log_text)
         self.assertNotIn("demo@example.com", log_text)
         self.assertNotIn("415-555-2671", log_text)
+
+    def test_log_readers_skip_malformed_entries_and_keep_valid_records(self):
+        self.log_path.write_text(
+            '{"eventType":"before"}\nnot-json\n{"eventType":"after"}\n',
+            encoding="utf-8",
+        )
+
+        with self.assertLogs(level="WARNING") as captured:
+            recent = read_recent_logs(limit=1)
+            all_records = read_all_logs()
+
+        self.assertEqual(recent, [{"eventType": "after"}])
+        self.assertEqual(
+            all_records,
+            [{"eventType": "before"}, {"eventType": "after"}],
+        )
+        self.assertIn("at lines 2", "\n".join(captured.output))
 
     def test_llm_call_accepts_a_larger_limit_for_response_corrections(self):
         payload = {
