@@ -103,6 +103,45 @@ class ChatServiceTests(unittest.TestCase):
         )
         self.assertEqual(generate.call_count, 2)
 
+    @patch(
+        "backend.chat_service.create_reservation",
+        return_value={"reservationId": "RES-1001", "totalPrice": 1800},
+    )
+    @patch(
+        "backend.chat_service.reservation_availability",
+        return_value={
+            "availableCars": 1,
+            "cars": [{"id": 1, "name": "Basic Sedan", "daily_rate": 1800}],
+        },
+    )
+    def test_reservation_normalizes_model_category_before_tool_call(
+        self, availability_tool, create_reservation
+    ):
+        model_response = json.dumps({
+            "action": "reserve",
+            "arguments": {
+                "city": "Bengaluru",
+                "category": "Sedan",
+                "pickup_date": "2030-06-20",
+                "return_date": "2030-06-21",
+            },
+            "reply": "",
+        })
+
+        result = process_message(
+            "Book a sedan in Bengaluru from 2030-06-20 to 2030-06-21.",
+            memory={},
+            model_call=lambda *_args, **_kwargs: model_response,
+        )
+
+        self.assertEqual(result["action"], "reserve")
+        self.assertIn("Reservation confirmed: RES-1001", result["reply"])
+        self.assertEqual(
+            availability_tool.call_args.kwargs["category"],
+            "sedan",
+        )
+        create_reservation.assert_called_once()
+
     def test_city_during_booking_requests_dates_not_availability(self):
         response = json.dumps({
             "action": "respond",

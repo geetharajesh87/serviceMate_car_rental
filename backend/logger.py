@@ -31,6 +31,30 @@ except ValueError as error:
     raise ValueError("SERVICEMATE_BACKEND_FAILURE_RATE must be between 0 and 1") from error
 if not 0 <= BACKEND_FAILURE_RATE <= 1:
     raise ValueError("SERVICEMATE_BACKEND_FAILURE_RATE must be between 0 and 1")
+_VALID_BACKEND_FAILURE_STAGES = {
+    "before_tool",
+    "after_reservation_commit",
+}
+
+
+def _configured_backend_failure_script():
+    stages = deque(
+        stage.strip()
+        for stage in os.getenv("SERVICEMATE_BACKEND_FAILURE_SCRIPT", "").split(",")
+        if stage.strip()
+    )
+    invalid_stages = set(stages) - _VALID_BACKEND_FAILURE_STAGES
+    if invalid_stages:
+        choices = ", ".join(sorted(_VALID_BACKEND_FAILURE_STAGES))
+        invalid = ", ".join(sorted(invalid_stages))
+        raise ValueError(
+            f"Unsupported backend failure stage(s): {invalid}. Choose from: {choices}."
+        )
+    return stages
+
+
+_BACKEND_FAILURE_SCRIPT_LOCK = threading.Lock()
+_BACKEND_FAILURE_SCRIPT = _configured_backend_failure_script()
 
 SENSITIVE_FIELDS = {
     "customer_id",
@@ -73,6 +97,26 @@ class ToolUnavailableError(RuntimeError):
 
 class SimulatedBackendFailure(RuntimeError):
     """A deliberately injected transient tool failure for assignment testing."""
+
+
+def inject_backend_failure(stage: str) -> None:
+    if stage not in _VALID_BACKEND_FAILURE_STAGES:
+        raise ValueError(f"Unsupported backend failure stage: {stage}")
+
+    with _BACKEND_FAILURE_SCRIPT_LOCK:
+        scripted_failure = (
+            bool(_BACKEND_FAILURE_SCRIPT)
+            and _BACKEND_FAILURE_SCRIPT[0] == stage
+        )
+        if scripted_failure:
+            _BACKEND_FAILURE_SCRIPT.popleft()
+
+    if scripted_failure:
+        raise SimulatedBackendFailure(
+            f"scripted transient backend failure at {stage}"
+        )
+    if stage == "before_tool" and random.random() < BACKEND_FAILURE_RATE:
+        raise SimulatedBackendFailure("simulated transient backend failure")
 
 
 def _utc_timestamp() -> str:
@@ -517,8 +561,7 @@ def logged_tool(tool_name: str):
             for attempt in range(1, _MAX_TOOL_ATTEMPTS + 1):
                 attempt_started = time.perf_counter()
                 try:
-                    if random.random() < BACKEND_FAILURE_RATE:
-                        raise SimulatedBackendFailure("simulated transient backend failure")
+                    inject_backend_failure("before_tool")
                     result = function(*args, **kwargs)
                 except Exception as error:
                     latency_ms = round(

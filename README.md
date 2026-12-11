@@ -55,12 +55,19 @@ the model, prompt/completion/total token counts when provided, and latency.
 Tool events include sanitized inputs/results, status, latency, attempt number,
 and retry count.
 
-Tool calls use a simulated 20% transient failure rate per attempt by default.
-They retry with a short backoff for at most three attempts (two retries); after
-three consecutive failures the tool circuit opens, the failure and customer
-notification are logged, and the assistant returns a graceful message. Set
-`SERVICEMATE_BACKEND_FAILURE_RATE=0` to disable simulated failures for a clean
-demo run, or choose another value from 0 to 1.
+Tool calls can use a simulated transient failure rate per attempt, configured
+with `SERVICEMATE_BACKEND_FAILURE_RATE` (default `0`). They retry with a short
+backoff for at most three attempts (two retries); after three consecutive
+failures the tool circuit opens, the failure and customer notification are
+logged, and the assistant returns a graceful message.
+
+For reproducible fault scenarios, set
+`SERVICEMATE_BACKEND_FAILURE_SCRIPT` to an ordered, comma-separated list of
+stages: `before_tool` fails before a tool executes, and
+`after_reservation_commit` simulates losing the response after a reservation
+has committed. A stage is consumed only when its matching point is reached.
+For example, set the failure rate to `0` and the script to
+`before_tool,after_reservation_commit` to inject one failure at each stage.
 
 Dashboard analytics (LLM/tool calls, tool success/failure rates, average
 latency, token totals, memory events, retries, bookings, and cancellations)
@@ -87,8 +94,9 @@ streamlit run streamlit_app.py
 ```
 
 Use a new log path for final evidence rather than mixing it with earlier
-development interactions. Omit or set the failure rate to `0.2` when
-demonstrating the reliability/retry behavior.
+development interactions. Set the failure rate to `0.2` for a statistical
+reliability run, or use `SERVICEMATE_BACKEND_FAILURE_SCRIPT` for a repeatable
+specific failure sequence.
 
 ## Architecture and agent lifecycle
 

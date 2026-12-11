@@ -9,7 +9,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from backend.database import get_connection
-from backend.logger import logged_tool
+from backend.logger import inject_backend_failure, logged_tool
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 MAX_RENTAL_DAYS = 30
@@ -150,6 +150,7 @@ def create_reservation(customer_id, car_id, fromDate, toDate, today=None):
                 (reservation_id, customer_id, car_id, car["city"], fromDate, toDate,
                  total, "CONFIRMED", key, _now()),
             )
+    inject_backend_failure("after_reservation_commit")
     return {"reservationId": reservation_id, "status": "CONFIRMED", "totalPrice": total}
 
 

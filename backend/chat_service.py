@@ -167,6 +167,15 @@ def build_messages(message, history=None, prompt_version="v2", memory=None):
     return messages
 
 
+def _normalize_vehicle_category(category):
+    normalized = category.strip().casefold()
+    return {
+        "suvs": "suv",
+        "sedans": "sedan",
+        "hatchbacks": "hatchback",
+    }.get(normalized, normalized)
+
+
 def validate_agent_response(content):
     try:
         result = json.loads(content)
@@ -192,12 +201,13 @@ def validate_agent_response(content):
         and "category" not in arguments
     ):
         arguments["category"] = arguments.pop("vehicle_category")
-    if action == "availability" and isinstance(arguments.get("category"), str):
-        category = arguments["category"].strip().casefold()
-        if category in {"suv", "suvs"}:
-            arguments["category"] = "suv"
-        elif category in {"sedan", "sedans"}:
-            arguments["category"] = "sedan"
+    if (
+        action in {"availability", "reserve"}
+        and isinstance(arguments.get("category"), str)
+    ):
+        arguments["category"] = _normalize_vehicle_category(
+            arguments["category"]
+        )
     if action == "respond":
         if arguments or not result["reply"].strip():
             raise AgentOutputError("Respond action requires a reply and no arguments")
