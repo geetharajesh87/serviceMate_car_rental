@@ -175,6 +175,15 @@ def build_messages(message, history=None, prompt_version="v2", memory=None):
     return messages
 
 
+def _normalize_vehicle_category(category):
+    normalized = category.strip().casefold()
+    return {
+        "suvs": "suv",
+        "sedans": "sedan",
+        "hatchbacks": "hatchback",
+    }.get(normalized, normalized)
+
+
 def validate_agent_response(content):
     try:
         result = json.loads(content)
