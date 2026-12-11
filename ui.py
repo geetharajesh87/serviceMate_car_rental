@@ -308,7 +308,7 @@ def render_chat():
                         disabled=st.session_state.is_processing,
                     )
             st.markdown(
-                '<p class="privacy-note">Booking and cancellation are not available in this demo.</p>',
+                '<p class="privacy-note">I can check availability, reserve a car, cancel reservations, and remember preferences.</p>',
                 unsafe_allow_html=True,
             )
 
@@ -567,8 +567,8 @@ def render_details(model_status):
             <h3>System Status</h3>
             <div class="status-row"><span>LLM Service</span><strong>{html.escape(llm_status)} · {html.escape(model_status["model"])}</strong></div>
             <div class="status-row"><span>Availability Tool</span><strong>{availability_tool_status}</strong></div>
-            <div class="status-row"><span>Booking Tool</span><strong>Not connected</strong></div>
-            <div class="status-row"><span>Cancellation Tool</span><strong>Not connected</strong></div>
+            <div class="status-row"><span>Booking Tool</span><strong>Connected (SQLite)</strong></div>
+            <div class="status-row"><span>Cancellation Tool</span><strong>Connected (SQLite)</strong></div>
             <div class="status-row"><span>Memory</span><strong>SQLite</strong></div>
             <p>{html.escape(model_status["detail"])}</p>
         </div>

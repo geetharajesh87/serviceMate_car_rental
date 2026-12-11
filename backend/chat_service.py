@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
+from backend import nlu
 from backend.llm_client import (
     generate_json,
     get_model_name,
@@ -16,10 +17,16 @@ from backend.logger import (
     logged_tool,
     write_log,
 )
+from backend.reservation import (
+    BusinessRuleError,
+    cancel_reservation,
+    check_car_availability as reservation_availability,
+    create_reservation,
+    list_reservations,
+)
 from backend.prompts import (
     FEW_SHOT_MESSAGES,
     PROMPT_VERSIONS,
-    SYSTEM_PROMPT,
 )
 
 
@@ -27,6 +34,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 ACTION_TOOL_NAMES = {
     "availability": "checkCarAvailability",
+    "reserve": "createReservation",
+    "cancel": "cancelReservation",
+    "my_reservations": "listReservations",
     "memory_read": "readCustomerMemory",
     "memory_save": "saveCustomerMemory",
     "memory_forget": "forgetCustomerMemory",
@@ -36,6 +46,9 @@ ACTION_TOOL_NAMES = {
 SUPPORTED_ACTIONS = {
     "respond",
     "availability",
+    "reserve",
+    "cancel",
+    "my_reservations",
     "memory_read",
     "memory_save",
     "memory_forget",
@@ -55,18 +68,6 @@ PREFERENCE_LABELS = {
 MAX_MESSAGE_LENGTH = 2000
 MAX_HISTORY_MESSAGES = 8
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-GREETING_MESSAGES = {
-    "hi",
-    "hello",
-    "hey",
-    "hiya",
-    "hi servicemate",
-    "hello servicemate",
-    "hey servicemate",
-    "good morning",
-    "good afternoon",
-    "good evening",
-}
 
 
 def load_cars():
@@ -134,7 +135,7 @@ class AgentOutputError(ValueError):
     """Raised when a model response does not satisfy the agent contract."""
 
 
-def build_messages(message, history=None, prompt_version="v2"):
+def build_messages(message, history=None, prompt_version="v2", memory=None):
     if prompt_version not in PROMPT_VERSIONS:
         raise ValueError(f"Unknown prompt version: {prompt_version}")
 
@@ -157,8 +158,9 @@ def build_messages(message, history=None, prompt_version="v2"):
     messages.append({
         "role": "user",
         "content": (
-            "Classify the customer request below. Do not answer it. "
-            "Return only the JSON object required by the system instructions.\n"
+            "Respond to the customer as ServiceMate. Use the context and "
+            "follow the system instructions. Return only the required JSON.\n"
+            f"Saved rental preferences: {json.dumps(memory or {}, ensure_ascii=True)}\n"
             f"Customer request: {message}"
         ),
     })
@@ -247,6 +249,42 @@ def validate_agent_response(content):
             not isinstance(preference, str) or preference not in PREFERENCE_KEYS
         ):
             raise AgentOutputError("Memory forget contains an unsupported preference")
+    elif action in {"reserve", "cancel", "my_reservations"}:
+        if action == "my_reservations":
+            if arguments:
+                raise AgentOutputError("My reservations does not accept arguments")
+        elif action == "cancel":
+            if set(arguments) - {"reservation_id"}:
+                raise AgentOutputError("Cancel arguments contain unsupported fields")
+            reservation_id = arguments.get("reservation_id")
+            if reservation_id is not None and not nlu.RESERVATION_ID.fullmatch(str(reservation_id)):
+                raise AgentOutputError("Reservation ID must look like RES-1001")
+        else:
+            allowed = {"city", "category", "transmission", "pickup_date", "return_date", "duration_days"}
+            if set(arguments) - allowed:
+                raise AgentOutputError("Reservation arguments contain unsupported fields")
+            for key in ("city", "pickup_date", "return_date"):
+                if key in arguments and arguments[key] in ("", None):
+                    arguments.pop(key)
+                elif key in arguments and (
+                    not isinstance(arguments[key], str) or not arguments[key].strip()
+                ):
+                    raise AgentOutputError(f"{key} must be a non-empty string")
+            for key in ("pickup_date", "return_date"):
+                if key in arguments and not ISO_DATE.fullmatch(arguments[key]):
+                    raise AgentOutputError("Reservation dates must use YYYY-MM-DD format")
+            if "pickup_date" in arguments and "return_date" in arguments:
+                try:
+                    pickup = date.fromisoformat(arguments["pickup_date"])
+                    returning = date.fromisoformat(arguments["return_date"])
+                except ValueError as error:
+                    raise AgentOutputError("Reservation dates must be valid calendar dates") from error
+                if returning <= pickup:
+                    raise AgentOutputError("Return date must be after pickup date")
+            if "category" in arguments and arguments["category"] not in {"suv", "sedan", "hatchback"}:
+                raise AgentOutputError("Reservation category is unsupported")
+            if "transmission" in arguments and arguments["transmission"] not in {"automatic", "manual"}:
+                raise AgentOutputError("Reservation transmission is unsupported")
 
     result["reply"] = result["reply"].strip()
     return result
@@ -284,8 +322,7 @@ def _route_action(result, memory, session_id, customer_id, log_context):
             kind = f" {'SUV' if category == 'suv' else category}"
         car_word = "car" if count == 1 else "cars"
         reply = (
-            f"The sample catalogue has {count}{kind} {car_word} marked available "
-            f"for {arguments['city']}. {tool_result['note']}"
+            f"I found {count}{kind} {car_word} available in {arguments['city']}."
         )
     elif action == "memory_read":
         saved = read_memory_tool(memory, **tool_context)
@@ -308,6 +345,72 @@ def _route_action(result, memory, session_id, customer_id, log_context):
             if saved
             else "You don't have any saved rental preferences yet."
         )
+    elif action == "my_reservations":
+        tool_result = list_reservations(
+            customer_id,
+            **tool_context,
+        )
+        reservations = tool_result["reservations"]
+        if not reservations:
+            reply = "You don't have any reservations yet."
+        else:
+            lines = [
+                f"{row['reservationId']} — {row['city']} — {row['fromDate']} to {row['toDate']} — {row['status']}"
+                for row in reservations
+            ]
+            reply = "Here are your reservations:\n" + "\n".join(lines)
+    elif action == "cancel":
+        reservation_id = arguments.get("reservation_id")
+        if not reservation_id:
+            return "Please share the reservation ID (for example, RES-1001).", None
+        try:
+            tool_result = cancel_reservation(
+                customer_id,
+                reservation_id,
+                **tool_context,
+            )
+        except BusinessRuleError as error:
+            return str(error), {"status": "FAILED", "reservationId": reservation_id}
+        reply = f"Reservation {reservation_id} was cancelled."
+    elif action == "reserve":
+        city = arguments.get("city")
+        pickup = arguments.get("pickup_date")
+        returning = arguments.get("return_date")
+        if not all((city, pickup, returning)):
+            return (
+                "I need the pickup city, pickup date, and return date to make a reservation.",
+                None,
+            )
+        available = reservation_availability(
+            city,
+            pickup,
+            returning,
+            category=arguments.get("category"),
+            transmission=arguments.get("transmission"),
+            today=date.today(),
+            **tool_context,
+        )
+        cars = available["cars"]
+        if not cars:
+            return (
+                f"No cars are available in {city} from {pickup} to {returning}. "
+                "Try different dates or a nearby available city.",
+                available,
+            )
+        car = cars[0]
+        tool_result = create_reservation(
+            customer_id,
+            car["id"],
+            pickup,
+            returning,
+            today=date.today(),
+            **tool_context,
+        )
+        reply = (
+            f"Reservation confirmed: {tool_result['reservationId']}. "
+            f"{car['name']} at {car['daily_rate']} per day, "
+            f"for {pickup} to {returning}. Total: {tool_result['totalPrice']}."
+        )
     elif action == "memory_save":
         preferences = arguments["preferences"]
         memory.update(preferences)
@@ -326,7 +429,48 @@ def _route_action(result, memory, session_id, customer_id, log_context):
     return reply, tool_result
 
 
-def _guard_action_intent(result, message):
+def _generate_tool_reply(
+    message,
+    action,
+    tool_result,
+    model_call,
+    model,
+    log_context,
+):
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are ServiceMate, a friendly car-rental service agent. "
+                "Write a concise, natural reply using only the supplied context. "
+                "If clarification is needed, ask for it. Never claim success "
+                "unless the result confirms it. Return exactly "
+                '{"action":"respond","arguments":{},"reply":"..."} as JSON.'
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps(
+                {
+                    "customer_message": message,
+                    "completed_action": action,
+                    "tool_result": tool_result,
+                },
+                ensure_ascii=True,
+            ),
+        },
+    ]
+    if model_call is generate_json:
+        raw_output = model_call(messages, model=model, log_context=log_context)
+    else:
+        raw_output = model_call(messages, model=model)
+    response = validate_agent_response(raw_output)
+    if response["action"] != "respond" or response["arguments"]:
+        raise AgentOutputError("Tool response generation must return a respond action")
+    return response["reply"]
+
+
+def _guard_action_intent(result, message, history=None):
     """Prevent ungrounded tool and preference actions from executing."""
     action = result["action"]
     text = message.casefold()
@@ -340,9 +484,10 @@ def _guard_action_intent(result, message):
         }
 
     if action == "availability":
-        city = arguments["city"].casefold()
-        if city not in text:
+        stated_city = nlu.find_city(message)
+        if not stated_city:
             return ask_for_city()
+        arguments["city"] = stated_city
         category = arguments.get("category")
         if category and category.casefold() not in text:
             arguments.pop("category")
@@ -414,6 +559,42 @@ def _guard_action_intent(result, message):
                 "arguments": {},
                 "reply": "Which saved rental preference would you like to check?",
             }
+    elif action == "reserve":
+        prior_user_messages = [
+            item.get("content", "")
+            for item in (history or [])
+            if (
+                isinstance(item, dict)
+                and item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+            )
+        ]
+        customer_context = " ".join([*prior_user_messages, message])
+        stated_city = nlu.find_city(customer_context)
+        stated_details = nlu.extract_entities(customer_context)
+        if not stated_city:
+            return {
+                "action": "respond",
+                "arguments": {},
+                "reply": "Which pickup city should I use for the reservation?",
+            }
+        arguments["city"] = stated_city
+        arguments.setdefault("pickup_date", stated_details.get("pickup_date"))
+        arguments.setdefault("return_date", stated_details.get("return_date"))
+        missing = [
+            label
+            for key, label in (
+                ("pickup_date", "pickup date"),
+                ("return_date", "return date"),
+            )
+            if not arguments.get(key)
+        ]
+        if missing:
+            return {
+                "action": "respond",
+                "arguments": {},
+                "reply": "What " + " and ".join(missing) + " should I use?",
+            }
     return result
 
 
@@ -449,70 +630,6 @@ def _is_negative_confirmation(message):
         message,
         flags=re.IGNORECASE,
     ))
-
-
-def _is_greeting(message):
-    normalized = re.sub(r"[!.,?]+$", "", message.casefold().strip())
-    return normalized in GREETING_MESSAGES
-
-
-def _is_pickup_city_reply(message, history):
-    last_assistant_message = next(
-        (
-            item.get("content", "")
-            for item in reversed(history or [])
-            if isinstance(item, dict)
-            and item.get("role") == "assistant"
-            and isinstance(item.get("content"), str)
-        ),
-        "",
-    )
-    if not re.search(
-        r"\b(?:pickup|pick-up)\s+(?:city|location)\b|\bwhich city\b",
-        last_assistant_message,
-        re.IGNORECASE,
-    ):
-        return False
-
-    location = message.strip().strip(" \t\r\n.,!?")
-    words = location.casefold().split()
-    blocked_words = {
-        "book", "booking", "reserve", "reservation", "cancel", "cancellation",
-        "car", "cars", "suv", "suvs", "sedan", "sedans", "today", "tomorrow",
-        "date", "dates", "yes", "no", "please", "thanks",
-    }
-    return (
-        0 < len(location) <= 80
-        and 1 <= len(words) <= 5
-        and not blocked_words.intersection(words)
-        and re.fullmatch(r"[\w][\w .'-]*", location) is not None
-    )
-
-
-def _unsupported_booking_reply(message):
-    text = message.casefold()
-    if re.search(r"\b(?:remember|save|store|forget|delete|prefer|usually|always)\b", text):
-        return None
-    if not re.search(
-        r"\b(?:book(?:ing)?|reserve|reservation|cancel(?:led|ing|lation)?s?)\b",
-        text,
-    ):
-        return None
-    if re.search(
-        r"\b(?:check\s+(?:car\s+)?availability|available\s+cars|find\s+"
-        r"(?:me\s+)?(?:an?\s+)?(?:available\s+)?cars?)\b",
-        text,
-    ):
-        return None
-    if re.search(r"\b(?:cancel|cancellation)\b", text):
-        return (
-            "Cancellations aren't supported in this demo yet. "
-            "I can still check the sample catalogue for available cars."
-        )
-    return (
-        "Bookings aren't supported in this demo yet. "
-        "I can check the sample catalogue if you share a pickup city."
-    )
 
 
 def _validate_pending_memory(pending_memory):
@@ -629,6 +746,7 @@ def process_message(
 
     pending_memory_result = None
     confirmed_pending_memory = False
+    response_is_model_generated = False
     if pending_memory and _is_affirmative_confirmation(message):
         parsed = {
             "action": "memory_save",
@@ -654,32 +772,13 @@ def process_message(
             customer_id=customer_id,
             payload={"purpose": "preference_memory", "traceId": trace_id},
         )
-    elif not pending_memory and _is_greeting(message):
-        parsed = {
-            "action": "respond",
-            "arguments": {},
-            "reply": (
-                "Hi! I'm ServiceMate. What pickup city and rental dates "
-                "would you like me to check?"
-            ),
-        }
-        log_agent_event("greeting_shortcut", log_context)
-    elif not pending_memory and _is_pickup_city_reply(message, history):
-        parsed = {
-            "action": "availability",
-            "arguments": {"city": message.strip().strip(" \t\r\n.,!?")},
-            "reply": "",
-        }
-        log_agent_event("pickup_city_shortcut", log_context)
-    elif not pending_memory and _unsupported_booking_reply(message):
-        parsed = {
-            "action": "respond",
-            "arguments": {},
-            "reply": _unsupported_booking_reply(message),
-        }
-        log_agent_event("unsupported_booking_shortcut", log_context)
     else:
-        messages = build_messages(message.strip(), history, prompt_version)
+        messages = build_messages(
+            message.strip(),
+            history,
+            prompt_version,
+            memory=memory,
+        )
         try:
             if use_default_model:
                 raw_output = model_call(messages, model=model, log_context=log_context)
@@ -735,9 +834,13 @@ def process_message(
             log_context,
             action=parsed["action"],
         )
+        response_is_model_generated = True
 
+    original_action = parsed["action"]
     if not confirmed_pending_memory:
-        parsed = _guard_action_intent(parsed, message)
+        parsed = _guard_action_intent(parsed, message, history)
+    if parsed["action"] != original_action:
+        response_is_model_generated = False
     pending_memory_result = parsed.pop("pending_memory", None)
     if pending_memory_result:
         log_event(
@@ -749,23 +852,6 @@ def process_message(
                 "fields": sorted(pending_memory_result),
                 "traceId": trace_id,
             },
-        )
-    if (
-        parsed["action"] == "respond"
-        and re.search(r"\b(?:book|booking|reserve|reservation)\b", message, re.I)
-        and memory.get("preferred_car_type")
-    ):
-        vehicle = memory["preferred_car_type"]
-        parsed["reply"] = (
-            f"I found your preferred vehicle is {vehicle}. "
-            "Booking is not supported in this demo yet, but I can check "
-            "availability if you'd like."
-        )
-        log_event(
-            "MEMORY_RETRIEVED",
-            session_id=session_id,
-            customer_id=customer_id,
-            payload={"fields": ["preferred_car_type"], "reason": "booking_context"},
         )
     log_event(
         "INTENT_DETECTED",
@@ -813,6 +899,17 @@ def process_message(
             payload={"stage": "tool_call", "errorType": type(error).__name__},
         )
         raise
+    if use_default_model and (
+        parsed["action"] != "respond" or not response_is_model_generated
+    ):
+        reply = _generate_tool_reply(
+            message,
+            parsed["action"] if parsed["action"] != "respond" else "clarification",
+            tool_result if parsed["action"] != "respond" else {"guidance": reply},
+            model_call,
+            model,
+            log_context,
+        )
     if parsed["action"] != "respond" and not tool_failed:
         log_agent_event(
             "tool_completed",

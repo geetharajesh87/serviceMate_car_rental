@@ -123,6 +123,9 @@ def generate_json(messages, model=None, log_context=None):
                     "type": "string",
                     "enum": [
                         "availability",
+                        "reserve",
+                        "cancel",
+                        "my_reservations",
                         "respond",
                         "memory_read",
                         "memory_save",

@@ -19,22 +19,107 @@ class ChatServiceTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
 
     @patch("backend.chat_service.log_agent_event")
-    def test_simple_greeting_responds_without_calling_the_model(self, log_event):
+    def test_default_chat_response_comes_from_the_model(self, log_event):
+        response = json.dumps({
+            "action": "respond",
+            "arguments": {},
+            "reply": "Hello! I can help you find and book a rental car.",
+        })
         result = process_message(
             "Hi!",
             memory={},
-            model_call=lambda *_args, **_kwargs: self.fail(
-                "A greeting should not wait for the local model"
-            ),
+            model_call=lambda *_args, **_kwargs: response,
         )
 
         self.assertEqual(result["action"], "respond")
-        self.assertIn("Hi! I'm ServiceMate.", result["reply"])
+        self.assertEqual(result["reply"], "Hello! I can help you find and book a rental car.")
         self.assertEqual(result["status"], "SUCCESS")
+        self.assertNotIn("greeting_shortcut", [call.args[0] for call in log_event.call_args_list])
+
+    @patch("backend.chat_service.generate_json")
+    def test_application_uses_configured_llm_for_default_turns(self, generate):
+        generate.return_value = json.dumps({
+            "action": "respond",
+            "arguments": {},
+            "reply": "Welcome! Which city should I search?",
+        })
+
+        result = process_message("Hello", memory={})
+
+        generate.assert_called_once()
+        self.assertEqual(result["reply"], "Welcome! Which city should I search?")
+
+    @patch("backend.chat_service.generate_json")
+    @patch(
+        "backend.chat_service.check_car_availability",
+        return_value={"availableCars": 2, "cars": [], "note": "fixture"},
+    )
+    def test_llm_generates_customer_reply_from_tool_result(
+        self, availability_tool, generate
+    ):
+        generate.side_effect = [
+            json.dumps({
+                "action": "availability",
+                "arguments": {"city": "Bengaluru"},
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "I found two cars in Bengaluru. Would you like a sedan or SUV?",
+            }),
+        ]
+
+        result = process_message("Show cars in Bengaluru", memory={})
+
+        self.assertEqual(generate.call_count, 2)
+        availability_tool.assert_called_once()
         self.assertEqual(
-            [call.args[0] for call in log_event.call_args_list],
-            ["request_received", "greeting_shortcut", "response_sent"],
+            result["reply"],
+            "I found two cars in Bengaluru. Would you like a sedan or SUV?",
         )
+
+    @patch("backend.chat_service.generate_json")
+    def test_incomplete_booking_asks_for_city_instead_of_failing(self, generate):
+        generate.side_effect = [
+            json.dumps({
+                "action": "reserve",
+                "arguments": {"city": "", "pickup_date": "", "return_date": ""},
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "Sure! Which city would you like to pick up the car in?",
+            }),
+        ]
+
+        result = process_message("I want to book a car", memory={})
+
+        self.assertEqual(result["action"], "respond")
+        self.assertEqual(
+            result["reply"],
+            "Sure! Which city would you like to pick up the car in?",
+        )
+        self.assertEqual(generate.call_count, 2)
+
+    def test_city_during_booking_requests_dates_not_availability(self):
+        response = json.dumps({
+            "action": "respond",
+            "arguments": {},
+            "reply": "Thanks, I have Bengaluru. What pickup and return dates do you need?",
+        })
+        result = process_message(
+            "bengalore",
+            history=[
+                {"role": "user", "content": "I want to book a car for rental"},
+                {"role": "assistant", "content": "I can help you reserve a car. Please provide the pickup city, pickup date, return date."},
+            ],
+            memory={},
+            model_call=lambda *_args, **_kwargs: response,
+        )
+        self.assertEqual(result["action"], "respond")
+        self.assertIn("Bengaluru", result["reply"])
 
     @patch("backend.chat_service.log_agent_event")
     @patch(
@@ -45,7 +130,7 @@ class ChatServiceTests(unittest.TestCase):
             "note": "sample inventory",
         },
     )
-    def test_city_answering_a_pickup_question_skips_the_model(
+    def test_city_answering_a_pickup_question_uses_model_intent(
         self, availability_tool, _log_event
     ):
         result = process_message(
@@ -55,27 +140,31 @@ class ChatServiceTests(unittest.TestCase):
                 "content": "What pickup city and rental dates would you like?",
             }],
             memory={},
-            model_call=lambda *_args, **_kwargs: self.fail(
-                "A city follow-up should use the local availability tool"
-            ),
+            model_call=lambda *_args, **_kwargs: json.dumps({
+                "action": "availability",
+                "arguments": {"city": "Bengaluru"},
+                "reply": "",
+            }),
         )
 
         self.assertEqual(result["action"], "availability")
         self.assertIn("2 cars", result["reply"])
-        self.assertEqual(availability_tool.call_args.kwargs["location"], "bengalore")
+        self.assertEqual(availability_tool.call_args.kwargs["location"], "Bengaluru")
 
     @patch("backend.chat_service.log_agent_event")
-    def test_booking_availability_question_skips_the_model(self, _log_event):
+    def test_booking_question_uses_model_reply(self, _log_event):
         result = process_message(
             "When will booking open?",
             memory={},
-            model_call=lambda *_args, **_kwargs: self.fail(
-                "Unsupported booking requests should use the local response"
-            ),
+            model_call=lambda *_args, **_kwargs: json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "ServiceMate handles car rental bookings.",
+            }),
         )
 
         self.assertEqual(result["action"], "respond")
-        self.assertIn("Bookings aren't supported", result["reply"])
+        self.assertIn("car rental", result["reply"].casefold())
 
     @patch("backend.chat_service.log_agent_event")
     @patch(
@@ -106,7 +195,7 @@ class ChatServiceTests(unittest.TestCase):
         availability_tool.assert_called_once()
         self.assertIn("_trace_id", availability_tool.call_args.kwargs)
         self.assertEqual(result["action"], "availability")
-        self.assertIn("1 SUV car marked available", result["reply"])
+        self.assertIn("1 SUV car available", result["reply"])
         stages = [call.args[0] for call in log_event.call_args_list]
         self.assertEqual(stages[0], "request_received")
         self.assertIn("model_output_validated", stages)

@@ -26,7 +26,7 @@ _MAX_TOOL_ATTEMPTS = 3
 _CIRCUIT_BREAKER_THRESHOLD = 3
 _RETRY_BASE_DELAY_SECONDS = 0.05
 try:
-    BACKEND_FAILURE_RATE = float(os.getenv("SERVICEMATE_BACKEND_FAILURE_RATE", "0.2"))
+    BACKEND_FAILURE_RATE = float(os.getenv("SERVICEMATE_BACKEND_FAILURE_RATE", "0"))
 except ValueError as error:
     raise ValueError("SERVICEMATE_BACKEND_FAILURE_RATE must be between 0 and 1") from error
 if not 0 <= BACKEND_FAILURE_RATE <= 1:
@@ -524,6 +524,8 @@ def logged_tool(tool_name: str):
                     latency_ms = round(
                         (time.perf_counter() - attempt_started) * 1000, 3
                     )
+                    if type(error).__name__ == "BusinessRuleError":
+                        raise
                     write_log({
                         **event_context,
                         "eventType": "TOOL_CALL",
