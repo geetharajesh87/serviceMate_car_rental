@@ -461,9 +461,58 @@ def render_details(model_status):
             events = []
 
         if events:
+            event_types = sorted({
+                str(event.get("eventType") or event.get("event_type") or "UNKNOWN")
+                for event in events
+            })
+            statuses = sorted({
+                str(status)
+                for event in events
+                if (status := event.get("caseOutcome") or event.get("status")) is not None
+            })
+            filter_columns = st.columns([1, 1, 2])
+            selected_event_type = filter_columns[0].selectbox(
+                "Event type",
+                ["All event types", *event_types],
+                key="structured_log_event_filter",
+            )
+            selected_status = filter_columns[1].selectbox(
+                "Status",
+                ["All statuses", *statuses],
+                key="structured_log_status_filter",
+            )
+            search_text = filter_columns[2].text_input(
+                "Search log text",
+                placeholder="Request, response, tool, trace ID...",
+                key="structured_log_search",
+            ).strip().casefold()
+
             rows = []
             for event in events:
+                event_type = str(
+                    event.get("eventType") or event.get("event_type") or "UNKNOWN"
+                )
+                status = event.get("caseOutcome") or event.get("status")
+                if (
+                    selected_event_type != "All event types"
+                    and event_type != selected_event_type
+                ):
+                    continue
+                if (
+                    selected_status != "All statuses"
+                    and str(status) != selected_status
+                ):
+                    continue
+
                 usage = event.get("usage") or {}
+                payload = event.get("payload")
+                if not isinstance(payload, dict):
+                    payload = {}
+                response = event.get("response")
+                if not isinstance(response, dict):
+                    response = payload.get("response")
+                if not isinstance(response, dict):
+                    response = {}
                 rows.append({
                     "Timestamp": event.get("timestamp"),
                     "Run": event.get("runId"),
@@ -481,8 +530,13 @@ def render_details(model_status):
                         or event.get("stateAssertionRef")
                         or event.get("stage")
                         or event.get("action")
-                        or (event.get("response") or {}).get("action")
+                        or response.get("action")
                     ),
+                    "User request": (
+                        event.get("userRequest")
+                        or payload.get("userRequest")
+                    ),
+                    "Model response": response.get("modelResponse"),
                     "Tokens (in/out)": (
                         f"{usage.get('inputTokens', '-')}/"
                         f"{usage.get('outputTokens', '-')}"
@@ -490,7 +544,19 @@ def render_details(model_status):
                     "Latency ms": event.get("latencyMs"),
                     "Trace ID": event.get("traceId"),
                 })
-            st.dataframe(rows, hide_index=True, use_container_width=True)
+            if search_text:
+                rows = [
+                    row for row in rows
+                    if search_text in " ".join(
+                        str(value) for value in row.values() if value is not None
+                    ).casefold()
+                ]
+
+            st.caption(f"Showing {len(rows)} of {len(events)} recent events.")
+            if rows:
+                st.dataframe(rows, hide_index=True, use_container_width=True)
+            else:
+                st.caption("No events match the selected filters.")
         else:
             st.caption("No structured events have been recorded yet.")
 

@@ -28,6 +28,13 @@ limited to 128 tokens; a correction retry may use up to 256 tokens. Inference
 speed still depends on model size and hardware; `OLLAMA_MODEL` can select
 another installed model.
 
+Prompt construction removes empty context fields and keeps conversation
+history within a conservative 2,600-token preflight budget. Ollama's reported
+input token count remains the authoritative measurement; the estimate and
+history retained/dropped counts are included in LLM call logs. See
+[`docs/token_optimization_approaches.md`](docs/token_optimization_approaches.md)
+for the implementation, tradeoffs, and measured comparison.
+
 ## Customer memory
 
 The assistant stores opted-in customer preferences in the local SQLite database
@@ -64,11 +71,14 @@ Events are appended to `logs/execution.jsonl`, one JSON object per line. Each
 record includes the required `timestamp`, UUID `run_id`, UUID `session_id`,
 pseudonymized `customer_id`, `event_type`, and object-valued `payload`; legacy
 display fields are also retained for the case-evidence table. Customer IDs are
-hashed rather than written in clear text. Message/prompt bodies and preference
-values are excluded from logs; tool inputs are sanitized. LLM events include
-the model, prompt/completion/total token counts when provided, and latency.
-Tool events include sanitized inputs/results, status, latency, attempt number,
-and retry count.
+hashed rather than written in clear text. The latest user request is recorded
+on `USER_MESSAGE` events, and the model's JSON response on `LLM_CALL` events.
+These text fields are limited to 1,000 characters; email addresses and phone
+numbers are redacted, while dates are retained. The assembled prompt/history is
+not stored. Since model output may repeat user-provided details, treat the log
+as potentially sensitive. Tool inputs are sanitized. LLM events also include
+the model, token counts when provided, and latency; tool events include
+sanitized results, status, latency, attempt number, and retry count.
 
 Tool calls can use a simulated transient failure rate per attempt, configured
 with `SERVICEMATE_BACKEND_FAILURE_RATE` (default `0`). They retry with a short
@@ -88,8 +98,9 @@ Dashboard analytics (LLM/tool calls, tool success/failure rates, average
 latency, token totals, memory events, retries, bookings, and cancellations)
 are calculated from the JSONL evidence file.
 
-The dashboard's **Recent structured log events** panel shows recent records;
-use **Download unedited JSONL evidence** to save the complete file. In the
+The dashboard's **Recent structured log events** panel shows recent records
+and can filter by event type, status, or text across the displayed fields. Use
+**Download unedited JSONL evidence** to save the complete file. In the
 sidebar's **Evaluation labels** panel, set the assignment Run ID, Case ID,
 Variant ID, and Program version. After each response, check the expected state
 and record PASS, FAIL, or BLOCKED with a state/evidence reference in **Record
