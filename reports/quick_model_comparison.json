@@ -1,0 +1,41 @@
+{
+  "scenario": "Are there SUVs available in Mysuru?",
+  "prompt_version": "v2",
+  "expected": {
+    "action": "availability",
+    "arguments": {
+      "city": "Mysuru",
+      "category": "SUV"
+    }
+  },
+  "results": [
+    {
+      "model": "gemma:2b",
+      "action": "availability",
+      "arguments": {
+        "city": "Mysuru"
+      },
+      "schema_valid": true,
+      "expected_arguments_match": false,
+      "latency_ms": 4137.657
+    },
+    {
+      "model": "gemma:latest",
+      "status": "valid on retry",
+      "action": "availability",
+      "arguments": {
+        "city": "Mysuru",
+        "category": "suv"
+      },
+      "schema_valid": true,
+      "expected_arguments_match": true,
+      "latency_ms": 35030.642,
+      "first_attempt": {
+        "num_predict": 64,
+        "error": "Model output must be a JSON object",
+        "latency_ms": 15929.983
+      }
+    }
+  ],
+  "note": "Quick single-case comparison. The first gemma:latest attempt used a 64-token output limit; the retry used the default 128-token limit."
+}
