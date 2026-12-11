@@ -8,13 +8,14 @@ from pathlib import Path
 
 
 class DashboardLoggingTests(unittest.TestCase):
-    def test_chat_turn_can_be_assessed_without_leaking_location(self):
+    def test_recent_logs_display_user_request_and_model_response(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             log_path = Path(temp_dir) / "assignment.jsonl"
             runner = r'''
 from unittest.mock import patch
 
 import ui
+from backend.logger import write_log
 from streamlit.testing.v1 import AppTest
 
 def fake_process_message(**kwargs):
@@ -36,6 +37,24 @@ def fake_process_message(**kwargs):
         "fixture_version": ui.get_fixture_version(),
         "trace_id": kwargs["trace_id"],
     }
+
+write_log({
+    "eventType": "USER_MESSAGE",
+    "traceId": "trace-ui-test",
+    "userRequest": "Are SUVs available in Mysuru?",
+})
+write_log({
+    "eventType": "LLM_CALL",
+    "status": "SUCCESS",
+    "traceId": "trace-ui-test",
+    "response": {
+        "action": "availability",
+        "modelResponse": (
+            '{"action":"availability","arguments":'
+            '{"city":"Mysuru","category":"suv"},"reply":""}'
+        ),
+    },
+})
 
 with patch("ui.process_message", side_effect=fake_process_message):
     app = AppTest.from_file("streamlit_app.py").run()
@@ -62,6 +81,27 @@ with patch("ui.process_message", side_effect=fake_process_message):
     )
     app.button(key="record_case_result").click().run()
     assert not app.exception, [str(item.value) for item in app.exception]
+
+    app.selectbox(key="structured_log_event_filter").set_value("LLM_CALL")
+    app.selectbox(key="structured_log_status_filter").set_value("SUCCESS")
+    app.text_input(key="structured_log_search").set_value("mysuru")
+    app.run()
+    model_frame = app.dataframe[0].value
+    assert len(model_frame) == 1
+    assert model_frame.iloc[0]["Event"] == "LLM_CALL"
+    assert (
+        '{"action":"availability","arguments":'
+        '{"city":"Mysuru","category":"suv"},"reply":""}'
+        == model_frame.iloc[0]["Model response"]
+    )
+
+    app.selectbox(key="structured_log_event_filter").set_value("USER_MESSAGE")
+    app.selectbox(key="structured_log_status_filter").set_value("All statuses")
+    app.run()
+    user_frame = app.dataframe[0].value
+    assert len(user_frame) == 1
+    assert user_frame.iloc[0]["Event"] == "USER_MESSAGE"
+    assert user_frame.iloc[0]["User request"] == "Are SUVs available in Mysuru?"
 '''
             environment = os.environ.copy()
             environment["SERVICEMATE_LOG_PATH"] = str(log_path)
@@ -96,7 +136,7 @@ with patch("ui.process_message", side_effect=fake_process_message):
             self.assertEqual(turn["caseId"], "smoke-case-01")
             self.assertEqual(evaluation["caseId"], "smoke-case-01")
             self.assertEqual(evaluation["status"], "PASS")
-            self.assertNotIn("Mysuru", log_path.read_text(encoding="utf-8"))
+            self.assertIn("Are SUVs available in Mysuru?", log_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

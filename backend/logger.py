@@ -269,7 +269,11 @@ def read_recent_logs(limit: int = 25) -> List[Dict[str, Any]]:
     return [json.loads(line) for line in lines]
 
 
-def sanitize_log_text(text: Any, sensitive_values: Iterable[Any] = ()) -> str:
+def sanitize_log_text(
+    text: Any,
+    sensitive_values: Iterable[Any] = (),
+    redact_dates: bool = True,
+) -> str:
     sanitized = str(text)
     values = sorted(
         {
@@ -282,9 +286,16 @@ def sanitize_log_text(text: Any, sensitive_values: Iterable[Any] = ()) -> str:
     )
     for value in values:
         sanitized = re.sub(re.escape(value), "[REDACTED]", sanitized, flags=re.IGNORECASE)
+
+    def redact_phone(match):
+        if not redact_dates and DATE_PATTERN.fullmatch(match.group(0)):
+            return match.group(0)
+        return "[REDACTED]"
+
     sanitized = EMAIL_PATTERN.sub("[REDACTED]", sanitized)
-    sanitized = PHONE_PATTERN.sub("[REDACTED]", sanitized)
-    sanitized = DATE_PATTERN.sub("[REDACTED]", sanitized)
+    sanitized = PHONE_PATTERN.sub(redact_phone, sanitized)
+    if redact_dates:
+        sanitized = DATE_PATTERN.sub("[REDACTED]", sanitized)
     return sanitized[:1000]
 
 

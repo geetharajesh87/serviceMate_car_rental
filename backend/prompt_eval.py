@@ -6,7 +6,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from backend.chat_service import build_messages, validate_agent_response
+from backend.chat_service import (
+    build_messages,
+    estimate_prompt_tokens,
+    validate_agent_response,
+)
 from backend.llm_client import generate_json, get_model_name
 from backend.logger import sanitize_log_data, write_log
 
@@ -121,6 +125,9 @@ def run_prompt_comparison(model_call=None, model=None, repeats=3):
                     messages = build_messages(
                         case["message"], prompt_version=version
                     )
+                    context["estimatedPromptTokens"] = estimate_prompt_tokens(messages)
+                    context["historyMessagesIncluded"] = 0
+                    context["historyMessagesDropped"] = 0
                     if use_default_model:
                         raw_output = model_call(
                             messages,

@@ -5,7 +5,15 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from backend.chat_service import _guard_action_intent, process_message
+from backend.chat_service import (
+    PROMPT_TOKEN_BUDGET,
+    AgentOutputError,
+    _guard_action_intent,
+    build_messages,
+    estimate_prompt_tokens,
+    process_message,
+)
+from backend.logger import read_recent_logs
 
 
 class ChatServiceTests(unittest.TestCase):
@@ -37,6 +45,84 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "SUCCESS")
         self.assertNotIn("greeting_shortcut", [call.args[0] for call in log_event.call_args_list])
 
+    def test_user_request_is_logged_with_contact_details_redacted(self):
+        response = json.dumps({
+            "action": "respond",
+            "arguments": {},
+            "reply": "I can help with that.",
+        })
+        process_message(
+            "Please check 2030-06-20; email demo@example.com; phone 415-555-2671.",
+            memory={},
+            model_call=lambda *_args, **_kwargs: response,
+        )
+
+        message_event = next(
+            record
+            for record in read_recent_logs()
+            if record.get("eventType") == "USER_MESSAGE"
+        )
+        self.assertEqual(
+            message_event["payload"]["userRequest"],
+            "Please check 2030-06-20; email [REDACTED]; phone [REDACTED].",
+        )
+        self.assertFalse(message_event["payload"]["userRequestTruncated"])
+
+    def test_build_messages_omits_empty_context_boilerplate(self):
+        messages = build_messages("Hello", memory={})
+
+        self.assertEqual(messages[-1]["content"], "Customer request: Hello")
+
+    @patch("backend.chat_service.generate_json")
+    @patch("backend.chat_service.check_car_availability")
+    def test_generic_availability_with_date_aliases_asks_for_city(
+        self, availability_tool, generate
+    ):
+        generate.side_effect = [
+            json.dumps({
+                "action": "availability",
+                "arguments": {
+                    "city": "Chennai",
+                    "start_date": "2023-12-12",
+                    "end_date": "2023-12-13",
+                },
+                "reply": "I found cars for those dates.",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "Which pickup city should I check?",
+            }),
+        ]
+
+        result = process_message("show me your availablity", memory={})
+
+        self.assertEqual(result["action"], "respond")
+        self.assertIn("pickup city", result["reply"])
+        availability_tool.assert_not_called()
+        self.assertEqual(generate.call_count, 2)
+
+    def test_prompt_budget_trims_oldest_history_turns_and_keeps_latest(self):
+        history = []
+        for index in range(4):
+            history.extend([
+                {"role": "user", "content": f"old-request-{index} " + "x" * 1900},
+                {"role": "assistant", "content": f"old-reply-{index} " + "y" * 1900},
+            ])
+
+        messages = build_messages("Find a car", history=history, memory={})
+
+        self.assertLessEqual(estimate_prompt_tokens(messages), PROMPT_TOKEN_BUDGET)
+        history_messages = messages[1:-1]
+        self.assertEqual(len(history_messages), 2)
+        self.assertIn("old-request-3", history_messages[0]["content"])
+        self.assertIn("old-reply-3", history_messages[1]["content"])
+        self.assertEqual(messages[-1]["content"], "Customer request: Find a car")
+
+    def test_prompt_budget_rejects_oversized_mandatory_context(self):
+        with self.assertRaisesRegex(AgentOutputError, "exceeds the configured budget"):
+            build_messages("😀" * 2000, memory={})
+
     @patch("backend.chat_service.generate_json")
     def test_application_uses_configured_llm_for_default_turns(self, generate):
         generate.return_value = json.dumps({
@@ -49,6 +135,12 @@ class ChatServiceTests(unittest.TestCase):
 
         generate.assert_called_once()
         self.assertEqual(result["reply"], "Welcome! Which city should I search?")
+        log_context = generate.call_args.kwargs["log_context"]
+        self.assertLessEqual(
+            log_context["estimatedPromptTokens"],
+            PROMPT_TOKEN_BUDGET,
+        )
+        self.assertEqual(log_context["historyMessagesIncluded"], 0)
 
     @patch("backend.chat_service.generate_json")
     def test_fresh_chat_prompt_mentions_saved_pickup_city(self, generate):

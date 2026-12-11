@@ -47,10 +47,14 @@ class StructuredLoggingTests(unittest.TestCase):
         self.addCleanup(reset_tool_circuit_breakers)
         self.addCleanup(self.temp_dir.cleanup)
 
-    def test_llm_call_logs_usage_context_and_no_raw_prompt_or_response(self):
+    def test_llm_call_logs_sanitized_model_response_without_raw_prompt(self):
         payload = {
             "message": {
-                "content": '{"action":"respond","arguments":{},"reply":"Hello"}',
+                "content": (
+                    '{"action":"respond","arguments":{},'
+                    '"reply":"Use 2030-06-20. Email demo@example.com; '
+                    'phone 415-555-2671."}'
+                ),
             },
             "prompt_eval_count": 48,
             "eval_count": 9,
@@ -79,6 +83,9 @@ class StructuredLoggingTests(unittest.TestCase):
                     "caseId": "case-1",
                     "traceId": "trace-1",
                     "promptVersion": "v2",
+                    "estimatedPromptTokens": 72,
+                    "historyMessagesIncluded": 3,
+                    "historyMessagesDropped": 2,
                 },
             )
 
@@ -96,13 +103,24 @@ class StructuredLoggingTests(unittest.TestCase):
         self.assertEqual(record["usage"]["outputTokens"], 9)
         self.assertEqual(record["usage"]["totalTokens"], 57)
         self.assertEqual(record["traceId"], "trace-1")
+        self.assertEqual(record["estimatedPromptTokens"], 72)
+        self.assertEqual(record["historyMessagesIncluded"], 3)
+        self.assertEqual(record["historyMessagesDropped"], 2)
         self.assertEqual(record["response"]["action"], "respond")
+        self.assertEqual(
+            record["response"]["modelResponse"],
+            '{"action":"respond","arguments":{},"reply":"Use 2030-06-20. '
+            'Email [REDACTED]; phone [REDACTED]."}',
+        )
+        self.assertFalse(record["response"]["modelResponseTruncated"])
         self.assertEqual(record["event_type"], "LLM_CALL")
         self.assertIsInstance(record["payload"], dict)
         self.assertNotEqual(record["customer_id"], "customer-1")
         log_text = self.log_path.read_text(encoding="utf-8")
         self.assertNotIn("My private message", log_text)
-        self.assertNotIn('"reply":"Hello"', log_text)
+        self.assertIn("2030-06-20", log_text)
+        self.assertNotIn("demo@example.com", log_text)
+        self.assertNotIn("415-555-2671", log_text)
 
     def test_llm_call_accepts_a_larger_limit_for_response_corrections(self):
         payload = {
@@ -264,7 +282,15 @@ class StructuredLoggingTests(unittest.TestCase):
         self.assertEqual(tool_record["programVersion"], "commit-abc")
         self.assertEqual(tool_record["traceId"], result["trace_id"])
         self.assertEqual(tool_record["input"]["location"], "[REDACTED]")
-        self.assertNotIn("Mysuru", self.log_path.read_text(encoding="utf-8"))
+        user_record = next(
+            record
+            for record in records
+            if record["eventType"] == "USER_MESSAGE"
+        )
+        self.assertEqual(
+            user_record["payload"]["userRequest"],
+            "Are SUVs available in Mysuru?",
+        )
 
     def test_tool_retries_three_times_then_opens_the_circuit(self):
         @logged_tool("unreliableTool")

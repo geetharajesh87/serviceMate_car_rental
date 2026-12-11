@@ -15,6 +15,7 @@ from backend.logger import (
     ToolUnavailableError,
     log_event,
     logged_tool,
+    sanitize_log_text,
     write_log,
 )
 from backend.reservation import (
@@ -67,6 +68,10 @@ PREFERENCE_LABELS = {
 }
 MAX_MESSAGE_LENGTH = 2000
 MAX_HISTORY_MESSAGES = 8
+PROMPT_TOKEN_BUDGET = 2600
+TOKEN_ESTIMATE_BYTES_PER_TOKEN = 3
+PROMPT_MESSAGE_OVERHEAD_TOKENS = 8
+PROMPT_TEMPLATE_OVERHEAD_TOKENS = 16
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -135,7 +140,40 @@ class AgentOutputError(ValueError):
     """Raised when a model response does not satisfy the agent contract."""
 
 
-def build_messages(message, history=None, prompt_version="v2", memory=None):
+def estimate_prompt_tokens(messages):
+    """Conservatively estimate prompt tokens without a local Ollama tokenizer."""
+    content_bytes = sum(
+        len(item["content"].encode("utf-8"))
+        for item in messages
+        if isinstance(item, dict) and isinstance(item.get("content"), str)
+    )
+    message_count = sum(isinstance(item, dict) for item in messages)
+    return (
+        (content_bytes + TOKEN_ESTIMATE_BYTES_PER_TOKEN - 1)
+        // TOKEN_ESTIMATE_BYTES_PER_TOKEN
+        + message_count * PROMPT_MESSAGE_OVERHEAD_TOKENS
+        + PROMPT_TEMPLATE_OVERHEAD_TOKENS
+    )
+
+
+def _normalized_history(history):
+    normalized = []
+    for item in history or []:
+        if (
+            isinstance(item, dict)
+            and item.get("role") in {"user", "assistant"}
+            and isinstance(item.get("content"), str)
+        ):
+            content = item["content"].strip()
+            if content:
+                normalized.append({
+                    "role": item["role"],
+                    "content": content[:MAX_MESSAGE_LENGTH],
+                })
+    return normalized
+
+
+def _build_messages(message, history=None, prompt_version="v2", memory=None):
     if prompt_version not in PROMPT_VERSIONS:
         raise ValueError(f"Unknown prompt version: {prompt_version}")
 
@@ -148,31 +186,59 @@ def build_messages(message, history=None, prompt_version="v2", memory=None):
     }
     if prompt_version == "v1":
         messages.extend(FEW_SHOT_MESSAGES)
-    if history:
-        for item in history[-MAX_HISTORY_MESSAGES:]:
-            if (
-                isinstance(item, dict)
-                and item.get("role") in {"user", "assistant"}
-                and isinstance(item.get("content"), str)
-            ):
-                content = item["content"].strip()
-                if content:
-                    messages.append({
-                        "role": item["role"],
-                        "content": content[:MAX_MESSAGE_LENGTH],
-                    })
-    messages.append({
+    normalized_history = _normalized_history(history)
+    selected_history = normalized_history[-MAX_HISTORY_MESSAGES:]
+
+    context_lines = []
+    if memory:
+        context_lines.append(
+            f"Saved rental preferences: {json.dumps(memory, ensure_ascii=True)}"
+        )
+    if date_facts:
+        context_lines.append(
+            "Customer-stated dates in canonical form: "
+            f"{json.dumps(date_facts, ensure_ascii=True)}"
+        )
+    user_content = "\n".join(context_lines + [f"Customer request: {message}"])
+    current_message = {
         "role": "user",
-        "content": (
-            "Respond to the customer as ServiceMate. Use the context and "
-            "follow the system instructions. Return only the required JSON.\n"
-            f"Saved rental preferences: {json.dumps(memory or {}, ensure_ascii=True)}\n"
-            f"Customer-stated dates in canonical form: "
-            f"{json.dumps(date_facts, ensure_ascii=True)}\n"
-            f"Customer request: {message}"
-        ),
-    })
-    return messages
+        "content": user_content,
+    }
+
+    def assemble(selected):
+        return messages + selected + [current_message]
+
+    selected_messages = assemble(selected_history)
+    while (
+        estimate_prompt_tokens(selected_messages) > PROMPT_TOKEN_BUDGET
+        and selected_history
+    ):
+        if (
+            len(selected_history) > 1
+            and selected_history[0]["role"] == "user"
+            and selected_history[1]["role"] == "assistant"
+        ):
+            del selected_history[:2]
+        else:
+            selected_history.pop(0)
+        selected_messages = assemble(selected_history)
+
+    estimated_tokens = estimate_prompt_tokens(selected_messages)
+    if estimated_tokens > PROMPT_TOKEN_BUDGET:
+        raise AgentOutputError(
+            "The required prompt context exceeds the configured budget. "
+            "Please shorten the request."
+        )
+
+    return selected_messages, {
+        "estimatedPromptTokens": estimated_tokens,
+        "historyMessagesIncluded": len(selected_history),
+        "historyMessagesDropped": len(normalized_history) - len(selected_history),
+    }
+
+
+def build_messages(message, history=None, prompt_version="v2", memory=None):
+    return _build_messages(message, history, prompt_version, memory)[0]
 
 
 def _normalize_vehicle_category(category):
@@ -203,12 +269,14 @@ def validate_agent_response(content):
 
     action = result["action"]
     arguments = result["arguments"]
-    if (
-        action == "availability"
-        and "vehicle_category" in arguments
-        and "category" not in arguments
-    ):
-        arguments["category"] = arguments.pop("vehicle_category")
+    if action == "availability":
+        for alias, canonical in (
+            ("vehicle_category", "category"),
+            ("start_date", "pickup_date"),
+            ("end_date", "return_date"),
+        ):
+            if alias in arguments and canonical not in arguments:
+                arguments[canonical] = arguments.pop(alias)
     if action in {"availability", "reserve"} and isinstance(arguments.get("category"), str):
         category = arguments["category"].strip().casefold()
         category_aliases = {
@@ -1013,6 +1081,12 @@ def process_message(
         customer_id=customer_id,
         payload={
             "messageCharacters": len(message.strip()),
+            "userRequest": sanitize_log_text(
+                message.strip(),
+                sensitive_values=(customer_id,),
+                redact_dates=False,
+            ),
+            "userRequestTruncated": len(message.strip()) > 1000,
             "traceId": trace_id,
             "caseId": case_id,
         },
@@ -1052,12 +1126,27 @@ def process_message(
             payload={"purpose": "preference_memory", "traceId": trace_id},
         )
     else:
-        messages = build_messages(
-            message.strip(),
-            history,
-            prompt_version,
-            memory=memory,
-        )
+        try:
+            messages, prompt_metrics = _build_messages(
+                message.strip(),
+                history,
+                prompt_version,
+                memory=memory,
+            )
+        except AgentOutputError as error:
+            log_agent_event(
+                "prompt_budget_exceeded",
+                log_context,
+                errorType=type(error).__name__,
+            )
+            log_event(
+                "TASK_FAILED",
+                session_id=session_id,
+                customer_id=customer_id,
+                payload={"stage": "prompt_budget", "errorType": type(error).__name__},
+            )
+            raise
+        log_context.update(prompt_metrics)
         try:
             raw_output, parsed, repaired = _request_model_response(
                 messages,

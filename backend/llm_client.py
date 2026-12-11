@@ -5,7 +5,7 @@ from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from backend.logger import write_log
+from backend.logger import sanitize_log_text, write_log
 
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
@@ -82,6 +82,14 @@ def _log_llm_call(
         "response": {
             "action": action,
             "outputCharacters": len(content) if content else None,
+            "modelResponse": (
+                sanitize_log_text(content, redact_dates=False)
+                if isinstance(content, str)
+                else None
+            ),
+            "modelResponseTruncated": (
+                len(content) > 1000 if isinstance(content, str) else False
+            ),
         },
         "latencyMs": round((time.perf_counter() - started) * 1000, 3),
         "status": status,
