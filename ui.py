@@ -50,8 +50,8 @@ def initialize_state():
     if "customer_id" not in st.session_state:
         # Stable demo ID makes preferences available after an app restart.
         st.session_state.customer_id = (
-            os.getenv("SERVICEMATE_DEMO_CUSTOMER_ID", "demo-customer-001").strip()
-            or "demo-customer-001"
+            os.getenv("SERVICEMATE_DEMO_CUSTOMER_ID", "C001").strip()
+            or "C001"
         )
     if "session_id" not in st.session_state:
         st.session_state.session_id = str(uuid4())

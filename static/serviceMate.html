@@ -616,9 +616,9 @@
     const messages = document.getElementById("messages");
     const history = [];
     const sessionId = sessionStorage.getItem("servicemate-session") || crypto.randomUUID();
-    const customerId = sessionStorage.getItem("servicemate-customer") || crypto.randomUUID();
+    const customerId = "C001";
     sessionStorage.setItem("servicemate-session", sessionId);
-    sessionStorage.setItem("servicemate-customer", customerId);
+    localStorage.setItem("servicemate-customer", customerId);
     let toastTimer;
     let pendingRequest = null;
 

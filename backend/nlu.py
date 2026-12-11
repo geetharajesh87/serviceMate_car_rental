@@ -201,7 +201,11 @@ def classify_intent(message):
         return "cancel"
     if re.search(r"\b(?:my|past|previous)\s+(?:reservations?|bookings?|rentals?)\b", lowered):
         return "my_reservations"
-    if re.search(r"\b(?:remember|save|store)\b|\b(?:usually|typically|always)\b", lowered):
+    if re.search(
+        r"\b(?:remember|save|store)\b|\b(?:usually|typically|always)\b"
+        r"|\bmy\s+preferred\s+(?:pickup\s+)?(?:city|location)\b",
+        lowered,
+    ):
         return "memory_save"
     if re.search(r"\b(?:available|availability|any\s+(?:cars?|suvs?|sedans?)|show\s+cars?)\b", lowered):
         return "availability"

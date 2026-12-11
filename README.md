@@ -24,8 +24,9 @@ tool results are passed back to the model to create customer-facing replies.
 There is no rule-based reply fallback if Ollama is unavailable. Set
 `SERVICEMATE_LLM_TIMEOUT_SECONDS` to change the request timeout (default 60
 seconds). The model is kept loaded for 10 minutes and generated replies are
-limited to 128 tokens. Inference speed still depends on model size and hardware;
-`OLLAMA_MODEL` can select another installed model.
+limited to 128 tokens; a correction retry may use up to 256 tokens. Inference
+speed still depends on model size and hardware; `OLLAMA_MODEL` can select
+another installed model.
 
 ## Customer memory
 
@@ -41,6 +42,18 @@ Memory remains available through the chat: customers can review saved
 preferences or ask the assistant to forget them. The customer-memory panel and
 its direct UI controls are not displayed; SQLite persistence and consent
 handling remain enabled.
+
+To demonstrate pickup-city memory:
+1. Say, “My preferred pickup city is Bengaluru.”
+2. Confirm when ServiceMate asks whether to save it.
+3. Close and reopen the chat, then say, “Hi.” ServiceMate should mention the
+   saved city and ask whether to use it; it will not use it without confirmation.
+4. Say, “Yes, use Bengaluru. I want to book a car.” The assistant should keep
+   Bengaluru for this conversation and ask for dates, not ask for the city again.
+
+Both demo interfaces use `C001` as the customer ID. Streamlit can override it
+with `SERVICEMATE_DEMO_CUSTOMER_ID`; the static chat stores `C001` in browser
+local storage. Use a different ID for a separate customer profile.
 
 Set `SERVICEMATE_MEMORY_DATABASE_PATH` before starting the app to use another
 database file. The default database is local and should not be committed.

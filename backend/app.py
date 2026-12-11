@@ -335,8 +335,8 @@ if "customer_id" not in st.session_state:
     # Stable synthetic identity for repeat-session memory demonstrations.
     # In production, replace this with the authenticated user's ID.
     st.session_state.customer_id = os.getenv(
-        "SERVICEMATE_DEMO_CUSTOMER_ID", "demo-customer-001"
-    ).strip() or "demo-customer-001"
+        "SERVICEMATE_DEMO_CUSTOMER_ID", "C001"
+    ).strip() or "C001"
 if "session_id" not in st.session_state:
     st.session_state.session_id = str(uuid4())
 if "pending_action" not in st.session_state:

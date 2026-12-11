@@ -578,11 +578,64 @@ def _generate_tool_reply(
     return response["reply"]
 
 
-def _guard_action_intent(result, message, history=None):
+def _confirmed_saved_pickup_city(message, history, memory):
+    if not isinstance(memory, dict):
+        return None
+    city = memory.get("preferred_pickup_location")
+    if not isinstance(city, str) or not city.strip():
+        return None
+
+    confirmation_prompt_index = None
+    for index, item in enumerate(history or []):
+        if not isinstance(item, dict) or item.get("role") != "assistant":
+            continue
+        content = item.get("content")
+        if (
+            isinstance(content, str)
+            and city.casefold() in content.casefold()
+            and "?" in content
+            and re.search(r"\buse\b", content, re.IGNORECASE)
+        ):
+            confirmation_prompt_index = index
+
+    if confirmation_prompt_index is None:
+        return None
+
+    for item in (history or [])[confirmation_prompt_index + 1:]:
+        if isinstance(item, dict) and item.get("role") == "user":
+            content = item.get("content")
+            return city if isinstance(content, str) and _is_affirmative_confirmation(content) else None
+    return city if _is_affirmative_confirmation(message) else None
+
+
+def _guard_action_intent(result, message, history=None, memory=None):
     """Prevent ungrounded tool and preference actions from executing."""
     action = result["action"]
     text = message.casefold()
     arguments = result["arguments"]
+    stated_preferences = nlu.extract_preferences(message)
+    if (
+        action != "memory_save"
+        and nlu.classify_intent(message) == "memory_save"
+        and stated_preferences
+    ):
+        result = {
+            "action": "memory_save",
+            "arguments": {"preferences": stated_preferences},
+            "reply": "",
+        }
+        action = result["action"]
+        arguments = result["arguments"]
+    remembered_city = (
+        memory.get("preferred_pickup_location")
+        if isinstance(memory, dict)
+        else None
+    )
+    confirmed_saved_city = _confirmed_saved_pickup_city(
+        message,
+        history,
+        memory,
+    )
 
     def ask_for_city():
         return {
@@ -603,7 +656,7 @@ def _guard_action_intent(result, message, history=None):
         ]
         customer_context = " ".join([*prior_user_messages, message])
         stated_entities = nlu.extract_entities(customer_context)
-        stated_city = nlu.find_city(customer_context)
+        stated_city = nlu.find_city(customer_context) or confirmed_saved_city
         if not stated_city:
             request_details = []
             category = stated_entities.get("category") or arguments.get("category")
@@ -613,11 +666,17 @@ def _guard_action_intent(result, message, history=None):
             if pickup_date:
                 request_details.append(f"for {pickup_date}")
             requested_car = " ".join(request_details)
-            guidance = (
-                f"I can check {requested_car}. Which pickup city should I use?"
-                if requested_car
-                else ask_for_city()["reply"]
-            )
+            if isinstance(remembered_city, str) and remembered_city.strip():
+                guidance = (
+                    f"I have {remembered_city} saved as your preferred pickup city. "
+                    "Would you like me to use it?"
+                )
+            else:
+                guidance = (
+                    f"I can check {requested_car}. Which pickup city should I use?"
+                    if requested_car
+                    else ask_for_city()["reply"]
+                )
             if pickup_date and not stated_entities.get("return_date"):
                 guidance += " What return date or rental duration do you need?"
             return {"action": "respond", "arguments": {}, "reply": guidance}
@@ -641,7 +700,15 @@ def _guard_action_intent(result, message, history=None):
             }
     elif action == "memory_save":
         preferences = arguments["preferences"]
-        if any(value.casefold() not in text for value in preferences.values()):
+        ungrounded_preference = any(
+            (
+                nlu.find_city(message) != value
+                if field == "preferred_pickup_location"
+                else value.casefold() not in text
+            )
+            for field, value in preferences.items()
+        )
+        if ungrounded_preference:
             return {
                 "action": "respond",
                 "arguments": {},
@@ -702,6 +769,49 @@ def _guard_action_intent(result, message, history=None):
                 "arguments": {},
                 "reply": "Which saved rental preference would you like to check?",
             }
+    elif action == "respond" and nlu.classify_intent(message) == "reserve":
+        prior_user_messages = [
+            item.get("content", "")
+            for item in (history or [])
+            if (
+                isinstance(item, dict)
+                and item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+            )
+        ]
+        customer_context = " ".join([*prior_user_messages, message])
+        stated_city = nlu.find_city(customer_context) or confirmed_saved_city
+        if not stated_city and isinstance(remembered_city, str) and remembered_city.strip():
+            guidance = (
+                f"I have {remembered_city} saved as your preferred pickup city. "
+                "Would you like me to use it?"
+            )
+            stated_details = nlu.extract_entities(customer_context)
+            missing = []
+            if not stated_details.get("pickup_date"):
+                missing.append("pickup date")
+            if not stated_details.get("return_date"):
+                missing.append("return date or rental duration")
+            if missing:
+                guidance += " I also need " + " and ".join(missing) + "."
+            return {"action": "respond", "arguments": {}, "reply": guidance}
+        if stated_city:
+            stated_details = nlu.extract_entities(customer_context)
+            missing = []
+            if not stated_details.get("pickup_date"):
+                missing.append("pickup date")
+            if not stated_details.get("return_date"):
+                missing.append("return date or rental duration")
+            if missing:
+                return {
+                    "action": "respond",
+                    "arguments": {},
+                    "reply": (
+                        f"I'll use {stated_city}. Please provide "
+                        + " and ".join(missing)
+                        + "."
+                    ),
+                }
     elif action == "reserve":
         prior_user_messages = [
             item.get("content", "")
@@ -713,7 +823,7 @@ def _guard_action_intent(result, message, history=None):
             )
         ]
         customer_context = " ".join([*prior_user_messages, message])
-        stated_city = nlu.find_city(customer_context)
+        stated_city = nlu.find_city(customer_context) or confirmed_saved_city
         stated_details = nlu.extract_entities(customer_context)
         if stated_city:
             arguments["city"] = stated_city
@@ -732,6 +842,23 @@ def _guard_action_intent(result, message, history=None):
         if not stated_details.get("return_date"):
             missing.append("return date or rental duration")
         if missing:
+            if (
+                "pickup city" in missing
+                and isinstance(remembered_city, str)
+                and remembered_city.strip()
+            ):
+                remaining = [item for item in missing if item != "pickup city"]
+                guidance = (
+                    f"I have {remembered_city} saved as your preferred pickup city. "
+                    "Would you like me to use it?"
+                )
+                if remaining:
+                    guidance += " I also need " + " and ".join(remaining) + "."
+                return {
+                    "action": "respond",
+                    "arguments": {},
+                    "reply": guidance,
+                }
             requested_vehicle = stated_details.get("category", "car").upper()
             date_context = (
                 f" for {stated_details['pickup_date']}"
@@ -998,9 +1125,15 @@ def process_message(
         response_is_model_generated = True
 
     original_action = parsed["action"]
+    original_reply = parsed["reply"]
+    original_arguments = dict(parsed["arguments"])
     if not confirmed_pending_memory:
-        parsed = _guard_action_intent(parsed, message, history)
-    if parsed["action"] != original_action:
+        parsed = _guard_action_intent(parsed, message, history, memory)
+    if (
+        parsed["action"] != original_action
+        or parsed["reply"] != original_reply
+        or parsed["arguments"] != original_arguments
+    ):
         response_is_model_generated = False
     pending_memory_result = parsed.pop("pending_memory", None)
     if pending_memory_result:

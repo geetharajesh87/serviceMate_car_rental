@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from backend.agent import handle_message
 from backend.memory import (
     forget_memory,
     initialize_memory_database,
@@ -108,6 +109,70 @@ class CustomerMemoryTests(unittest.TestCase):
         self.assertIsNone(
             retrieve_memory("customer-test", log_access=False)["preferred_car_type"]
         )
+
+    @patch("backend.chat_service.generate_json")
+    def test_customer_city_is_recalled_in_a_new_chat_session(self, generate):
+        generate.side_effect = [
+            json.dumps({
+                "action": "my_reservations",
+                "arguments": {},
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": (
+                    "I can save Bengaluru as your preferred pickup city. "
+                    "Would you like me to save it?"
+                ),
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": (
+                    "Thanks, I saved Bengaluru as your preferred pickup city."
+                ),
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": (
+                    "Welcome back! I have Bengaluru saved as your preferred pickup "
+                    "city. Would you like me to use it?"
+                ),
+            }),
+        ]
+
+        consent_prompt = handle_message(
+            "My preferred pickup city is Bengaluru.",
+            customer_id="C001",
+            session_id="first-session",
+        )
+        self.assertEqual(
+            consent_prompt.pending_memory,
+            {"preferred_pickup_location": "Bengaluru"},
+        )
+        handle_message(
+            "Yes, save it.",
+            customer_id="C001",
+            session_id="first-session",
+            pending_memory=consent_prompt.pending_memory,
+        )
+        self.assertEqual(
+            retrieve_memory("C001", log_access=False)["preferred_pickup_location"],
+            "Bengaluru",
+        )
+
+        reopened_chat = handle_message(
+            "Hi",
+            history=[],
+            customer_id="C001",
+            session_id="second-session",
+        )
+
+        self.assertIn("Bengaluru", reopened_chat.reply)
+        first_message = generate.call_args_list[-1].args[0][-1]["content"]
+        self.assertIn('"preferred_pickup_location": "Bengaluru"', first_message)
 
 
 if __name__ == "__main__":

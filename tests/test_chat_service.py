@@ -51,6 +51,30 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual(result["reply"], "Welcome! Which city should I search?")
 
     @patch("backend.chat_service.generate_json")
+    def test_fresh_chat_prompt_mentions_saved_pickup_city(self, generate):
+        generate.return_value = json.dumps({
+            "action": "respond",
+            "arguments": {},
+            "reply": (
+                "Welcome back! I have Bengaluru saved as your preferred pickup "
+                "city. Would you like me to use it for this rental?"
+            ),
+        })
+
+        result = process_message(
+            "Hi",
+            history=[],
+            memory={"preferred_pickup_location": "Bengaluru"},
+        )
+
+        prompt_messages = generate.call_args.args[0]
+        system_prompt = " ".join(prompt_messages[0]["content"].split())
+        self.assertIn("Bengaluru", prompt_messages[-1]["content"])
+        self.assertIn("prior conversation history", system_prompt)
+        self.assertIn("Do not silently use the city", system_prompt)
+        self.assertIn("Would you like me to use it", result["reply"])
+
+    @patch("backend.chat_service.generate_json")
     @patch(
         "backend.chat_service.check_car_availability",
         return_value={"availableCars": 2, "cars": [], "note": "fixture"},
@@ -170,6 +194,7 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual(generate.call_count, 2)
         self.assertEqual(generate.call_args_list[1].kwargs["num_predict"], 256)
 
+    @patch("backend.chat_service.generate_json")
     @patch("backend.chat_service.check_car_availability")
     def test_partial_spoken_date_availability_asks_for_missing_details(
         self, availability_tool, generate
@@ -434,6 +459,24 @@ class ChatServiceTests(unittest.TestCase):
             {"preferred_car_type": "SUV"},
         )
 
+    def test_preferred_pickup_city_statement_overrides_model_tool_action(self):
+        guarded = _guard_action_intent(
+            {
+                "action": "my_reservations",
+                "arguments": {},
+                "reply": "",
+            },
+            "My preferred pickup city is Bangalore.",
+        )
+
+        self.assertEqual(guarded["action"], "respond")
+        self.assertEqual(
+            guarded["pending_memory"],
+            {"preferred_pickup_location": "Bengaluru"},
+        )
+        self.assertIn("Bengaluru", guarded["reply"])
+        self.assertIn("save it", guarded["reply"])
+
     def test_guard_downgrades_ungrounded_model_actions(self):
         invented_city = _guard_action_intent({
             "action": "availability",
@@ -449,6 +492,81 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual(invented_city["action"], "respond")
         self.assertIn("city", invented_city["reply"])
         self.assertEqual(implicit_memory["action"], "respond")
+
+    def test_booking_with_saved_city_asks_to_use_it_instead_of_reasking_location(self):
+        guarded = _guard_action_intent(
+            {
+                "action": "reserve",
+                "arguments": {},
+                "reply": "",
+            },
+            "I want to book a car",
+            memory={"preferred_pickup_location": "Bengaluru"},
+        )
+
+        self.assertEqual(guarded["action"], "respond")
+        self.assertIn("Bengaluru saved", guarded["reply"])
+        self.assertIn("Would you like me to use it?", guarded["reply"])
+        self.assertNotIn("provide pickup city", guarded["reply"])
+
+    def test_booking_uses_saved_city_after_customer_confirms_it(self):
+        guarded = _guard_action_intent(
+            {
+                "action": "reserve",
+                "arguments": {},
+                "reply": "",
+            },
+            "Yes, I want to book a car",
+            history=[{
+                "role": "assistant",
+                "content": (
+                    "I have Bengaluru saved as your preferred pickup city. "
+                    "Would you like me to use it?"
+                ),
+            }],
+            memory={"preferred_pickup_location": "Bengaluru"},
+        )
+
+        self.assertEqual(guarded["action"], "respond")
+        self.assertIn("pickup date", guarded["reply"])
+        self.assertNotIn("pickup city", guarded["reply"])
+
+    def test_booking_reply_with_saved_city_prompts_for_confirmation(self):
+        guarded = _guard_action_intent(
+            {
+                "action": "respond",
+                "arguments": {},
+                "reply": "Which pickup city should I use?",
+            },
+            "I want to book a car",
+            memory={"preferred_pickup_location": "Bengaluru"},
+        )
+
+        self.assertIn("Bengaluru saved", guarded["reply"])
+        self.assertIn("Would you like me to use it?", guarded["reply"])
+        self.assertNotIn("Which pickup city should I use?", guarded["reply"])
+
+    def test_booking_reply_after_saved_city_confirmation_requests_dates_only(self):
+        guarded = _guard_action_intent(
+            {
+                "action": "respond",
+                "arguments": {},
+                "reply": "Which pickup city should I use?",
+            },
+            "Yes, I want to book a car",
+            history=[{
+                "role": "assistant",
+                "content": (
+                    "I have Bengaluru saved as your preferred pickup city. "
+                    "Would you like me to use it?"
+                ),
+            }],
+            memory={"preferred_pickup_location": "Bengaluru"},
+        )
+
+        self.assertIn("I'll use Bengaluru", guarded["reply"])
+        self.assertIn("pickup date", guarded["reply"])
+        self.assertNotIn("pickup city", guarded["reply"])
 
     def test_guard_does_not_clear_all_memory_for_a_specific_forget_request(self):
         guarded = _guard_action_intent({
