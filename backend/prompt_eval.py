@@ -1,10 +1,14 @@
+import hashlib
 import json
+import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from backend.chat_service import build_messages, validate_agent_response
 from backend.llm_client import generate_json, get_model_name
+from backend.logger import sanitize_log_data, write_log
 
 
 EVALUATION_CASES = [
@@ -24,7 +28,7 @@ EVALUATION_CASES = [
         "id": "explicit-memory-save",
         "message": "Remember that I prefer SUVs.",
         "action": "memory_save",
-        "arguments": {"preferences": {"preferred_vehicle": "SUV"}},
+        "arguments": {"preferences": {"preferred_car_type": "SUV"}},
     },
     {
         "id": "memory-read",
@@ -36,7 +40,7 @@ EVALUATION_CASES = [
         "id": "explicit-memory-forget",
         "message": "Forget my preferred vehicle.",
         "action": "memory_forget",
-        "arguments": {"preference": "preferred_vehicle"},
+        "arguments": {"preference": "preferred_car_type"},
     },
     {
         "id": "unsupported-booking",
@@ -71,7 +75,7 @@ def _arguments_match(actual, expected):
                 return False
             actual_normalized = actual_value.casefold()
             expected_normalized = expected_value.casefold()
-            if key in {"category", "preferred_vehicle"}:
+            if key in {"category", "preferred_car_type"}:
                 actual_normalized = actual_normalized.rstrip("s")
                 expected_normalized = expected_normalized.rstrip("s")
             if actual_normalized != expected_normalized:
@@ -84,19 +88,47 @@ def _arguments_match(actual, expected):
 def run_prompt_comparison(model_call=None, model=None, repeats=3):
     if repeats < 1:
         raise ValueError("repeats must be at least one")
+    use_default_model = model_call is None or model_call is generate_json
     model_call = model_call or generate_json
     model = model or get_model_name()
+    run_id = os.getenv("SERVICEMATE_RUN_ID") or f"prompt-eval-{uuid4()}"
+    fixture_version = os.getenv("SERVICEMATE_FIXTURE_VERSION") or hashlib.sha256(
+        json.dumps(EVALUATION_CASES, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:12]
     versions = {}
     for version in ("v1", "v2"):
         case_results = []
         for repeat in range(1, repeats + 1):
             for case in EVALUATION_CASES:
                 started = time.perf_counter()
+                trace_id = str(uuid4())
+                context = {
+                    "sessionId": run_id,
+                    "runId": run_id,
+                    "caseId": case["id"],
+                    "inputReference": case["id"],
+                    "variantId": os.getenv("SERVICEMATE_VARIANT_ID", "unassigned"),
+                    "programVersion": os.getenv(
+                        "SERVICEMATE_PROGRAM_VERSION", "working-tree"
+                    ),
+                    "fixtureVersion": fixture_version,
+                    "traceId": trace_id,
+                    "model": model,
+                    "promptVersion": version,
+                    "repeat": repeat,
+                }
                 try:
-                    raw_output = model_call(
-                        build_messages(case["message"], prompt_version=version),
-                        model=model,
+                    messages = build_messages(
+                        case["message"], prompt_version=version
                     )
+                    if use_default_model:
+                        raw_output = model_call(
+                            messages,
+                            model=model,
+                            log_context=context,
+                        )
+                    else:
+                        raw_output = model_call(messages, model=model)
                     parsed = validate_agent_response(raw_output)
                     schema_valid = True
                     actual_action = parsed["action"]
@@ -115,6 +147,28 @@ def run_prompt_comparison(model_call=None, model=None, repeats=3):
                     error_type = None
                     error_message = None
 
+                write_log({
+                    **context,
+                    "eventType": "CASE_EVALUATION",
+                    "status": (
+                        "PASS"
+                        if schema_valid and actual_action == case["action"] and arguments_match
+                        else "FAIL"
+                    ),
+                    "schemaValid": schema_valid,
+                    "actionCorrect": actual_action == case["action"],
+                    "argumentsMatch": arguments_match,
+                    "expectedAction": case["action"],
+                    "actualAction": actual_action,
+                    "expectedArguments": sanitize_log_data(
+                        case["arguments"], "arguments"
+                    ),
+                    "actualArguments": sanitize_log_data(
+                        actual_arguments, "arguments"
+                    ),
+                    "latencyMs": round((time.perf_counter() - started) * 1000, 3),
+                    "errorType": error_type,
+                })
                 case_results.append({
                     "repeat": repeat,
                     "id": case["id"],

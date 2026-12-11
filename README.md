@@ -11,7 +11,7 @@ python -m venv .venv
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ollama pull gemma:latest
-streamlit run backend/app.py
+streamlit run streamlit_app.py
 ```
 
 The Streamlit app starts at the local URL shown in the terminal, usually
@@ -19,7 +19,76 @@ The Streamlit app starts at the local URL shown in the terminal, usually
 use a different installed model, or `OLLAMA_BASE_URL` to use another Ollama
 server. No API key is required and chat prompts stay on the configured Ollama
 server. The sample inventory is in `data/cars.json`; availability results are
-not location- or date-specific.
+not location- or date-specific. Submitted messages appear immediately with a
+typing indicator while model-backed requests run. Greetings, pickup-city
+follow-ups, and unsupported booking/cancellation questions are handled locally;
+other requests use the configured model. Inference speed depends on model size
+and hardware; `OLLAMA_MODEL` can select another installed model.
+
+## Customer memory
+
+The assistant stores opted-in customer preferences in the local SQLite database
+`data/memory.db`, in the `CustomerMemory` table. It supports preferred vehicle
+type, brand, pickup location, rental duration, and last successful booking
+date. Preferences are not persisted until the customer explicitly agrees; for
+example, “I usually rent SUVs” prompts for permission, and “yes” saves it.
+Existing local vehicle/location preferences are migrated from the previous
+database format on first initialization.
+
+Memory remains available through the chat: customers can review saved
+preferences or ask the assistant to forget them. The customer-memory panel and
+its direct UI controls are not displayed; SQLite persistence and consent
+handling remain enabled.
+
+Set `SERVICEMATE_MEMORY_DATABASE_PATH` before starting the app to use another
+database file. The default database is local and should not be committed.
+
+## Logging and assignment evidence
+
+Events are appended to `logs/execution.jsonl`, one JSON object per line. Each
+record includes the required `timestamp`, UUID `run_id`, UUID `session_id`,
+pseudonymized `customer_id`, `event_type`, and object-valued `payload`; legacy
+display fields are also retained for the case-evidence table. Customer IDs are
+hashed rather than written in clear text. Message/prompt bodies and preference
+values are excluded from logs; tool inputs are sanitized. LLM events include
+the model, prompt/completion/total token counts when provided, and latency.
+Tool events include sanitized inputs/results, status, latency, attempt number,
+and retry count.
+
+Tool calls use a simulated 20% transient failure rate per attempt by default.
+They retry with a short backoff for at most three attempts (two retries); after
+three consecutive failures the tool circuit opens, the failure and customer
+notification are logged, and the assistant returns a graceful message. Set
+`SERVICEMATE_BACKEND_FAILURE_RATE=0` to disable simulated failures for a clean
+demo run, or choose another value from 0 to 1.
+
+Dashboard analytics (LLM/tool calls, tool success/failure rates, average
+latency, token totals, memory events, retries, bookings, and cancellations)
+are calculated from the JSONL evidence file. Booking and cancellation counts
+remain zero while those actions are unsupported.
+
+The dashboard's **Recent structured log events** panel shows recent records;
+use **Download unedited JSONL evidence** to save the complete file. In the
+sidebar's **Evaluation labels** panel, set the assignment Run ID, Case ID,
+Variant ID, and Program version. After each response, check the expected state
+and record PASS, FAIL, or BLOCKED with a state/evidence reference in **Record
+case outcome**. Do not edit the raw log used as final evidence.
+
+For a clean assignment run, set these variables before starting Streamlit:
+
+```powershell
+$env:SERVICEMATE_RUN_ID = "A1-final-run-01"
+$env:SERVICEMATE_CASE_ID = "V01-01"
+$env:SERVICEMATE_VARIANT_ID = "V01"
+$env:SERVICEMATE_PROGRAM_VERSION = "git-commit-or-release-tag"
+$env:SERVICEMATE_LOG_PATH = "logs\assignment-final.jsonl"
+$env:SERVICEMATE_BACKEND_FAILURE_RATE = "0"
+streamlit run streamlit_app.py
+```
+
+Use a new log path for final evidence rather than mixing it with earlier
+development interactions. Omit or set the failure rate to `0.2` when
+demonstrating the reliability/retry behavior.
 
 ## Architecture and agent lifecycle
 
@@ -36,7 +105,7 @@ flowchart TD
     Ollama --> Validate[validate_agent_response]
     Validate --> Route[_route_action]
     Route -->|availability| Tool[chat_service.check_car_availability]
-    Route -->|save/read/forget| Memory[Session memory]
+    Route -->|save/read/forget| Memory[SQLite CustomerMemory]
     Route --> UI
 ```
 

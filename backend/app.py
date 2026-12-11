@@ -1,6 +1,7 @@
 from datetime import datetime
 from html import escape
 import os
+from uuid import uuid4
 
 from dotenv import load_dotenv
 import streamlit as st
@@ -13,7 +14,7 @@ from backend.agent import handle_message
 from backend.chat_service import DATA_DIR
 from backend.database import initialize_database
 from backend.llm import configured_model, is_configured
-from backend.memory import read_customer_memory
+from backend.logger import register_application_lifecycle
 
 
 st.set_page_config(
@@ -336,8 +337,16 @@ if "customer_id" not in st.session_state:
     st.session_state.customer_id = os.getenv(
         "SERVICEMATE_DEMO_CUSTOMER_ID", "demo-customer-001"
     ).strip() or "demo-customer-001"
+if "session_id" not in st.session_state:
+    st.session_state.session_id = str(uuid4())
 if "pending_action" not in st.session_state:
     st.session_state.pending_action = None
+if "pending_memory" not in st.session_state:
+    st.session_state.pending_memory = None
+register_application_lifecycle(
+    st.session_state.session_id,
+    st.session_state.customer_id,
+)
 
 with st.sidebar:
     st.markdown(
@@ -349,6 +358,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.session_state.tool_activity = "No tool activity yet."
         st.session_state.pending_action = None
+        st.session_state.pending_memory = None
     st.markdown(
         """
         <div style="padding: 4px 11px; color:#c0cce0; font-size:13px; line-height:3">
@@ -403,6 +413,7 @@ with chat_column:
                 st.session_state.messages = []
                 st.session_state.tool_activity = "No tool activity yet."
                 st.session_state.pending_action = None
+                st.session_state.pending_memory = None
                 st.rerun()
 
         st.markdown("---")
@@ -448,6 +459,8 @@ with chat_column:
                 history=history,
                 pending_action=st.session_state.pending_action,
                 customer_id=st.session_state.customer_id,
+                session_id=st.session_state.session_id,
+                pending_memory=st.session_state.pending_memory,
             )
             st.session_state.messages.append(
                 {"role": "user", "content": prompt.strip(), "timestamp": timestamp}
@@ -460,39 +473,12 @@ with chat_column:
                 }
             )
             st.session_state.pending_action = result.pending_action
+            st.session_state.pending_memory = result.pending_memory
             if result.activity:
                 st.session_state.tool_activity = " · ".join(result.activity)
             st.rerun()
 
 with info_column:
-    with st.container(border=True, key="memory-panel"):
-        customer_memory = read_customer_memory(st.session_state.customer_id)
-        preference_labels = (
-            ("preferred_vehicle", "Preferred vehicle"),
-            ("preferred_location", "Preferred location"),
-            ("preferred_time", "Preferred time"),
-        )
-        memory_rows = "".join(
-            '<div class="info-row"><span>'
-            + label
-            + "</span><strong>"
-            + escape(customer_memory.get(key, "Not set"))
-            + "</strong></div>"
-            for key, label in preference_labels
-        )
-        st.markdown('<div class="side-heading">Customer Memory</div>', unsafe_allow_html=True)
-        st.markdown(
-            '<p class="side-copy">'
-            + (
-                "No customer details have been saved."
-                if not customer_memory
-                else "Saved preferences for this session."
-            )
-            + "</p>"
-            + memory_rows,
-            unsafe_allow_html=True,
-        )
-
     with st.container(border=True, key="activity-panel"):
         st.markdown('<div class="side-heading">Tool Activity Log</div>', unsafe_allow_html=True)
         st.markdown(

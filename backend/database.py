@@ -5,11 +5,16 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DATABASE_PATH = PROJECT_ROOT / "data" / "servicemate.sqlite3"
+DEFAULT_DATABASE_PATH = PROJECT_ROOT / "data" / "memory.db"
 
 
 def _database_path():
-    return Path(os.getenv("SERVICEMATE_DATABASE_PATH", str(DEFAULT_DATABASE_PATH)))
+    return Path(
+        os.getenv(
+            "SERVICEMATE_MEMORY_DATABASE_PATH",
+            os.getenv("SERVICEMATE_DATABASE_PATH", str(DEFAULT_DATABASE_PATH)),
+        )
+    )
 
 
 @contextmanager
@@ -29,12 +34,33 @@ def initialize_database():
     with get_connection() as connection:
         connection.execute(
             """
-            CREATE TABLE IF NOT EXISTS customer_memory (
-                customer_id TEXT NOT NULL,
-                preference_key TEXT NOT NULL,
-                preference_value TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (customer_id, preference_key)
+            CREATE TABLE IF NOT EXISTS CustomerMemory (
+                customer_id TEXT PRIMARY KEY,
+                preferred_car_type TEXT,
+                preferred_pickup_location TEXT,
+                preferred_rental_duration TEXT,
+                preferred_brand TEXT,
+                last_booking_date TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS memory_updates (
+                update_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id TEXT NOT NULL,
+                field TEXT NOT NULL,
+                value TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS memory_updates_customer_time
+            ON memory_updates (customer_id, updated_at DESC, update_id DESC)
             """
         )

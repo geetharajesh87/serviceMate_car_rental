@@ -176,6 +176,11 @@ html, body, [class*="css"] {
     color: #fff;
 }
 
+.chat-row.assistant .typing-indicator {
+    color: var(--muted);
+    font-style: italic;
+}
+
 .composer {
     padding: 0 14px 12px;
     border-top: 0;
@@ -227,7 +232,7 @@ html, body, [class*="css"] {
     font-size: 10px;
 }
 
-.memory-row, .status-row {
+.status-row {
     display: flex;
     justify-content: space-between;
     gap: 10px;
@@ -236,7 +241,7 @@ html, body, [class*="css"] {
     font-size: 10px;
 }
 
-.memory-row strong, .status-row strong {
+.status-row strong {
     color: #526179;
     font-weight: 600;
     text-align: right;
