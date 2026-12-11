@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -80,6 +81,47 @@ class ChatServiceTests(unittest.TestCase):
         )
 
     @patch("backend.chat_service.generate_json")
+    @patch(
+        "backend.chat_service.check_car_availability",
+        return_value={
+            "availableCars": 2,
+            "cars": [{"category": "sedan"}, {"category": "suv"}],
+            "note": "Sample inventory; availability is not location- or date-specific.",
+        },
+    )
+    def test_ellipsis_prefixed_tool_reply_is_corrected(
+        self, availability_tool, generate
+    ):
+        generate.side_effect = [
+            json.dumps({
+                "action": "availability",
+                "arguments": {"city": "Bengaluru"},
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "... Available cars in Bengaluru: 2",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": (
+                    "I found two sample cars in Bengaluru: one sedan and one SUV. "
+                    "Availability is not specific to your dates or pickup location, "
+                    "so what dates should I check?"
+                ),
+            }),
+        ]
+
+        result = process_message("Show cars in Bengaluru", memory={})
+
+        self.assertEqual(generate.call_count, 3)
+        availability_tool.assert_called_once()
+        self.assertTrue(result["reply"].startswith("I found"))
+        self.assertNotIn("...", result["reply"])
+
+    @patch("backend.chat_service.generate_json")
     def test_incomplete_booking_asks_for_city_instead_of_failing(self, generate):
         generate.side_effect = [
             json.dumps({
@@ -102,6 +144,135 @@ class ChatServiceTests(unittest.TestCase):
             "Sure! Which city would you like to pick up the car in?",
         )
         self.assertEqual(generate.call_count, 2)
+
+    @patch("backend.chat_service.generate_json")
+    def test_default_model_invalid_empty_reply_is_repaired(self, generate):
+        generate.side_effect = [
+            json.dumps({
+                "action": "respond",
+                "arguments": {"category": "suv"},
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "Which city would you like to pick up the SUV in?",
+            }),
+        ]
+
+        result = process_message("I need an SUV", memory={})
+
+        self.assertEqual(result["action"], "respond")
+        self.assertEqual(
+            result["reply"],
+            "Which city would you like to pick up the SUV in?",
+        )
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(generate.call_args_list[1].kwargs["num_predict"], 256)
+
+    @patch("backend.chat_service.generate_json")
+    @patch("backend.chat_service.check_car_availability")
+    def test_partial_spoken_date_availability_asks_for_missing_details(
+        self, availability_tool, generate
+    ):
+        generate.side_effect = [
+            json.dumps({
+                "action": "availability",
+                "arguments": {
+                    "city": "",
+                    "category": "SUV",
+                    "pickup_date": "2026-12-14",
+                    "return_date": 14,
+                },
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "Which city should I check, and how long will you need the SUV?",
+            }),
+        ]
+
+        result = process_message("I need SUV car for 14th of December", memory={})
+
+        availability_tool.assert_not_called()
+        self.assertEqual(result["action"], "respond")
+        self.assertIn("Which city", result["reply"])
+        self.assertEqual(generate.call_count, 2)
+
+    def test_spoken_month_date_is_parsed_as_pickup_date(self):
+        from backend.nlu import extract_entities
+
+        self.assertEqual(
+            extract_entities(
+                "I need SUV car for 14th of December",
+                today=date(2026, 12, 11),
+            ),
+            {"category": "suv", "pickup_date": "2026-12-14"},
+        )
+
+    def test_spoken_date_range_without_year_uses_both_dates(self):
+        from backend.nlu import extract_entities
+
+        self.assertEqual(
+            extract_entities(
+                "I want on 14 December to 16th December",
+                today=date(2026, 12, 11),
+            ),
+            {
+                "pickup_date": "2026-12-14",
+                "return_date": "2026-12-16",
+            },
+        )
+
+    @patch("backend.chat_service.generate_json")
+    @patch(
+        "backend.chat_service.reservation_availability",
+        return_value={
+            "cars": [{"id": "car-1", "name": "SUV", "daily_rate": 1000}],
+        },
+    )
+    @patch(
+        "backend.chat_service.create_reservation",
+        return_value={"reservationId": "RES-1001", "totalPrice": 3000},
+    )
+    def test_booking_uses_both_dates_in_a_spoken_date_range(
+        self, create_reservation_tool, availability_tool, generate
+    ):
+        generate.side_effect = [
+            json.dumps({
+                "action": "reserve",
+                "arguments": {"city": "Bengaluru", "category": "suv"},
+                "reply": "",
+            }),
+            json.dumps({
+                "action": "respond",
+                "arguments": {},
+                "reply": "Your SUV booking is confirmed. Is there anything else I can help with?",
+            }),
+        ]
+
+        result = process_message(
+            "I want on 14 December 2026 to 16th December 2026",
+            history=[
+                {"role": "user", "content": "I want to book an SUV in Bengaluru."},
+                {
+                    "role": "assistant",
+                    "content": "What pickup and return dates should I use?",
+                },
+            ],
+            memory={},
+        )
+
+        self.assertEqual(availability_tool.call_args.args[1:3], (
+            "2026-12-14",
+            "2026-12-16",
+        ))
+        create_reservation_tool.assert_called_once()
+        customer_prompt = generate.call_args_list[0].args[0][-1]["content"]
+        self.assertIn('"pickup_date": "2026-12-14"', customer_prompt)
+        self.assertIn('"return_date": "2026-12-16"', customer_prompt)
+        self.assertIn("booking is confirmed", result["reply"])
 
     def test_city_during_booking_requests_dates_not_availability(self):
         response = json.dumps({

@@ -26,7 +26,11 @@ from backend.logger import (
     write_case_evaluation,
     write_log,
 )
-from backend.llm_client import ModelUnavailableError, generate_json
+from backend.llm_client import (
+    REQUEST_TIMEOUT_SECONDS,
+    ModelUnavailableError,
+    generate_json,
+)
 
 
 class StructuredLoggingTests(unittest.TestCase):
@@ -62,7 +66,10 @@ class StructuredLoggingTests(unittest.TestCase):
             def read(self):
                 return json.dumps(payload).encode("utf-8")
 
-        with patch("backend.llm_client.urlopen", return_value=FakeResponse()):
+        with patch(
+            "backend.llm_client.urlopen",
+            return_value=FakeResponse(),
+        ) as ollama_request:
             result = generate_json(
                 [{"role": "user", "content": "My private message"}],
                 model="test-model",
@@ -76,6 +83,11 @@ class StructuredLoggingTests(unittest.TestCase):
             )
 
         self.assertEqual(result, payload["message"]["content"])
+        request = ollama_request.call_args.args[0]
+        request_body = json.loads(request.data)
+        self.assertEqual(ollama_request.call_args.kwargs["timeout"], REQUEST_TIMEOUT_SECONDS)
+        self.assertEqual(request_body["keep_alive"], "10m")
+        self.assertEqual(request_body["options"]["num_predict"], 128)
         record = read_recent_logs()[0]
         self.assertEqual(record["eventType"], "LLM_CALL")
         self.assertEqual(record["status"], "SUCCESS")
@@ -91,6 +103,36 @@ class StructuredLoggingTests(unittest.TestCase):
         log_text = self.log_path.read_text(encoding="utf-8")
         self.assertNotIn("My private message", log_text)
         self.assertNotIn('"reply":"Hello"', log_text)
+
+    def test_llm_call_accepts_a_larger_limit_for_response_corrections(self):
+        payload = {
+            "message": {
+                "content": '{"action":"respond","arguments":{},"reply":"Done"}',
+            },
+        }
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return json.dumps(payload).encode("utf-8")
+
+        with patch(
+            "backend.llm_client.urlopen",
+            return_value=FakeResponse(),
+        ) as ollama_request:
+            generate_json(
+                [{"role": "user", "content": "Correct the previous JSON"}],
+                model="test-model",
+                num_predict=256,
+            )
+
+        request_body = json.loads(ollama_request.call_args.args[0].data)
+        self.assertEqual(request_body["options"]["num_predict"], 256)
 
     def test_failed_llm_call_is_logged_without_leaking_prompt(self):
         with patch("backend.llm_client.urlopen", side_effect=URLError("offline")):

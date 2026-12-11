@@ -28,8 +28,70 @@ GREETINGS = {
     "good evening", "hi servicemate", "hello servicemate",
 }
 ISO_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+MONTHS = (
+    "January|February|March|April|May|June|July|August|September|October|"
+    "November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+)
+DAY_MONTH_DATE = re.compile(
+    rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({MONTHS})(?:\s+(\d{{4}}))?\b",
+    re.I,
+)
+MONTH_DAY_DATE = re.compile(
+    rf"\b({MONTHS})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(\d{{4}}))?\b",
+    re.I,
+)
 DURATION = re.compile(r"\b(?:for\s+)?(\d{1,2})\s*(?:days?|nights?)\b", re.I)
 RESERVATION_ID = re.compile(r"\bRES-\d{3,}\b", re.I)
+
+
+def _spoken_dates(text, today):
+    matches = [
+        (match.start(), match, True)
+        for match in DAY_MONTH_DATE.finditer(text)
+    ] + [
+        (match.start(), match, False)
+        for match in MONTH_DAY_DATE.finditer(text)
+    ]
+    parsed_dates = []
+    previous_end = -1
+    for _, match, day_first in sorted(matches, key=lambda item: item[0]):
+        if match.start() < previous_end:
+            continue
+        previous_end = match.end()
+        if day_first:
+            day, month, year = match.groups()
+        else:
+            month, day, year = match.groups()
+        parsed_date = _parse_spoken_date(day, month, year, today)
+        if parsed_date:
+            parsed_dates.append(parsed_date)
+    return parsed_dates
+
+
+def _parse_spoken_date(day, month, year, today):
+    month_number = next(
+        (
+            index
+            for index in range(1, 13)
+            if date(2000, index, 1).strftime("%B").casefold() == month.casefold()
+            or date(2000, index, 1).strftime("%b").casefold() == month.casefold()
+        ),
+        None,
+    )
+    if month_number is None:
+        return None
+
+    target_year = int(year) if year else today.year
+    try:
+        parsed = date(target_year, month_number, int(day))
+    except ValueError:
+        return None
+    if not year and parsed < today:
+        try:
+            parsed = parsed.replace(year=target_year + 1)
+        except ValueError:
+            return None
+    return parsed.isoformat()
 
 
 def is_greeting(message):
@@ -46,7 +108,7 @@ def find_city(text):
 
 
 def extract_entities(message, today=None):
-    """Return the booking-relevant entities that are literally in the message."""
+    """Return booking entities grounded in the customer's message."""
     today = today or date.today()
     text = message.strip()
     lowered = text.casefold()
@@ -69,6 +131,10 @@ def extract_entities(message, today=None):
         entities["pickup_date"] = iso_dates[0]
         if len(iso_dates) > 1:
             entities["return_date"] = iso_dates[1]
+    elif spoken_dates := _spoken_dates(text, today):
+        entities["pickup_date"] = spoken_dates[0]
+        if len(spoken_dates) > 1:
+            entities["return_date"] = spoken_dates[1]
     elif "day after tomorrow" in lowered:
         entities["pickup_date"] = (today + timedelta(days=2)).isoformat()
     elif "tomorrow" in lowered:

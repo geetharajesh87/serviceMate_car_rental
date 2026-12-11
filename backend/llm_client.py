@@ -9,8 +9,10 @@ from backend.logger import write_log
 
 
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
-DEFAULT_MODEL = "gemma:latest"
-REQUEST_TIMEOUT_SECONDS = 90
+DEFAULT_MODEL = "gemma:2b"
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("SERVICEMATE_LLM_TIMEOUT_SECONDS", "60"))
+if REQUEST_TIMEOUT_SECONDS <= 0:
+    raise ValueError("SERVICEMATE_LLM_TIMEOUT_SECONDS must be greater than zero")
 
 
 class ModelUnavailableError(RuntimeError):
@@ -93,8 +95,10 @@ def _log_llm_call(
     write_log(record)
 
 
-def generate_json(messages, model=None, log_context=None):
+def generate_json(messages, model=None, log_context=None, num_predict=128):
     """Request a JSON-formatted assistant response from the Ollama chat API."""
+    if not isinstance(num_predict, int) or num_predict < 1:
+        raise ValueError("num_predict must be a positive integer")
     model = model or get_model_name()
     started = time.perf_counter()
     context = dict(log_context or {})
@@ -116,6 +120,7 @@ def generate_json(messages, model=None, log_context=None):
         "model": model,
         "messages": messages,
         "stream": False,
+        "keep_alive": "10m",
         "format": {
             "type": "object",
             "properties": {
@@ -138,7 +143,7 @@ def generate_json(messages, model=None, log_context=None):
             "required": ["action", "arguments", "reply"],
             "additionalProperties": False,
         },
-        "options": {"temperature": 0},
+        "options": {"temperature": 0, "num_predict": num_predict},
     }).encode("utf-8")
     request = Request(
         f"{_base_url()}/api/chat",

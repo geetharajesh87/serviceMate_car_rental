@@ -140,6 +140,12 @@ def build_messages(message, history=None, prompt_version="v2", memory=None):
         raise ValueError(f"Unknown prompt version: {prompt_version}")
 
     messages = [{"role": "system", "content": PROMPT_VERSIONS[prompt_version]}]
+    extracted_dates = nlu.extract_entities(message)
+    date_facts = {
+        key: extracted_dates[key]
+        for key in ("pickup_date", "return_date")
+        if key in extracted_dates
+    }
     if prompt_version == "v1":
         messages.extend(FEW_SHOT_MESSAGES)
     if history:
@@ -161,6 +167,8 @@ def build_messages(message, history=None, prompt_version="v2", memory=None):
             "Respond to the customer as ServiceMate. Use the context and "
             "follow the system instructions. Return only the required JSON.\n"
             f"Saved rental preferences: {json.dumps(memory or {}, ensure_ascii=True)}\n"
+            f"Customer-stated dates in canonical form: "
+            f"{json.dumps(date_facts, ensure_ascii=True)}\n"
             f"Customer request: {message}"
         ),
     })
@@ -192,41 +200,61 @@ def validate_agent_response(content):
         and "category" not in arguments
     ):
         arguments["category"] = arguments.pop("vehicle_category")
-    if action == "availability" and isinstance(arguments.get("category"), str):
+    if action in {"availability", "reserve"} and isinstance(arguments.get("category"), str):
         category = arguments["category"].strip().casefold()
-        if category in {"suv", "suvs"}:
-            arguments["category"] = "suv"
-        elif category in {"sedan", "sedans"}:
-            arguments["category"] = "sedan"
+        category_aliases = {
+            "suvs": "suv",
+            "sedans": "sedan",
+            "hatchbacks": "hatchback",
+        }
+        arguments["category"] = category_aliases.get(category, category)
+    if action in {"availability", "reserve"} and isinstance(
+        arguments.get("transmission"), str
+    ):
+        arguments["transmission"] = arguments["transmission"].strip().casefold()
     if action == "respond":
-        if arguments or not result["reply"].strip():
-            raise AgentOutputError("Respond action requires a reply and no arguments")
+        arguments.clear()
+        if not result["reply"].strip() or re.search(
+            r"(?:\.{3,}|…)", result["reply"]
+        ):
+            raise AgentOutputError(
+                "Respond action requires a complete reply without ellipses"
+            )
     elif action == "availability":
         allowed = {"city", "category", "pickup_date", "return_date"}
         if set(arguments) - allowed:
             raise AgentOutputError("Availability arguments contain unsupported fields")
         city = arguments.get("city")
         if not isinstance(city, str) or not city.strip() or len(city) > 80:
-            raise AgentOutputError("Availability requires a valid city")
+            arguments.pop("city", None)
+        else:
+            arguments["city"] = city.strip()
         for key in ("category", "pickup_date", "return_date"):
+            value = arguments.get(key)
             if key in arguments and (
-                not isinstance(arguments[key], str) or len(arguments[key]) > 80
+                not isinstance(value, str) or not value.strip() or len(value) > 80
             ):
-                raise AgentOutputError(f"{key} must be a string")
+                arguments.pop(key)
+        if arguments.get("category", "").casefold() not in {
+            "suv", "suvs", "sedan", "sedans", "hatchback", "hatchbacks",
+        }:
+            arguments.pop("category", None)
+        for key in ("pickup_date", "return_date"):
+            if key in arguments and not ISO_DATE.fullmatch(arguments[key]):
+                arguments.pop(key)
         pickup_date = arguments.get("pickup_date")
         return_date = arguments.get("return_date")
-        if bool(pickup_date) != bool(return_date):
-            raise AgentOutputError("Provide both rental dates, or neither")
         if pickup_date and return_date:
-            if not ISO_DATE.fullmatch(pickup_date) or not ISO_DATE.fullmatch(return_date):
-                raise AgentOutputError("Dates must use YYYY-MM-DD format")
             try:
                 pickup = date.fromisoformat(pickup_date)
                 returning = date.fromisoformat(return_date)
-            except ValueError as error:
-                raise AgentOutputError("Dates must be valid calendar dates") from error
-            if returning < pickup:
-                raise AgentOutputError("Return date cannot be before pickup date")
+            except ValueError:
+                arguments.pop("pickup_date", None)
+                arguments.pop("return_date", None)
+            else:
+                if returning < pickup:
+                    arguments.pop("pickup_date", None)
+                    arguments.pop("return_date", None)
     elif action == "memory_read":
         if arguments:
             raise AgentOutputError("Memory read does not accept arguments")
@@ -281,8 +309,11 @@ def validate_agent_response(content):
                     raise AgentOutputError("Reservation dates must be valid calendar dates") from error
                 if returning <= pickup:
                     raise AgentOutputError("Return date must be after pickup date")
-            if "category" in arguments and arguments["category"] not in {"suv", "sedan", "hatchback"}:
-                raise AgentOutputError("Reservation category is unsupported")
+            if "category" in arguments and (
+                not isinstance(arguments["category"], str)
+                or arguments["category"] not in {"suv", "sedan", "hatchback"}
+            ):
+                arguments.pop("category")
             if "transmission" in arguments and arguments["transmission"] not in {"automatic", "manual"}:
                 raise AgentOutputError("Reservation transmission is unsupported")
 
@@ -429,6 +460,61 @@ def _route_action(result, memory, session_id, customer_id, log_context):
     return reply, tool_result
 
 
+def _request_model_response(
+    messages,
+    model_call,
+    model,
+    log_context=None,
+    allow_repair=False,
+):
+    def request(prompt, correction=False):
+        if model_call is generate_json:
+            if correction:
+                return model_call(
+                    prompt,
+                    model=model,
+                    log_context=log_context,
+                    num_predict=256,
+                )
+            return model_call(prompt, model=model, log_context=log_context)
+        return model_call(prompt, model=model)
+
+    raw_output = request(messages)
+    try:
+        return raw_output, validate_agent_response(raw_output), False
+    except AgentOutputError as first_error:
+        if not allow_repair:
+            raise
+        first_error_message = str(first_error)
+
+    repair_messages = [
+        *messages,
+        {
+            "role": "assistant",
+            "content": str(raw_output)[:2000],
+        },
+        {
+            "role": "user",
+            "content": (
+                "The previous JSON response was invalid: "
+                f"{first_error_message}. Correct it and return only the required JSON. "
+                "If action is respond, arguments must be {} and reply must be "
+                "a complete useful sentence, never empty or an ellipsis. "
+                "If details are missing, ask for them. Do not claim an action "
+                "was completed unless a tool result confirms it."
+            ),
+        },
+    ]
+    repaired_output = request(repair_messages, correction=True)
+    try:
+        return repaired_output, validate_agent_response(repaired_output), True
+    except AgentOutputError as repair_error:
+        raise AgentOutputError(
+            "Model response remained invalid after one correction attempt: "
+            f"{repair_error}"
+        ) from repair_error
+
+
 def _generate_tool_reply(
     message,
     action,
@@ -442,10 +528,15 @@ def _generate_tool_reply(
             "role": "system",
             "content": (
                 "You are ServiceMate, a friendly car-rental service agent. "
-                "Write a concise, natural reply using only the supplied context. "
-                "If clarification is needed, ask for it. Never claim success "
-                "unless the result confirms it. Return exactly "
-                '{"action":"respond","arguments":{},"reply":"..."} as JSON.'
+                "Write a polished, warm reply in 2 or 3 short, complete sentences "
+                "using only the supplied context. For availability, summarize the "
+                "number and relevant vehicle types, mention any limitation in the "
+                "result, and end with one useful next question. For clarification, "
+                "acknowledge the request, preserve known details, and ask only for "
+                "the missing information; offer rental duration as an alternative "
+                "when dates are needed. Do not output fragments, labels, or ellipses. "
+                "Never claim success unless the result confirms it. Return only a "
+                "JSON object with action='respond', arguments={}, and your reply."
             ),
         },
         {
@@ -460,11 +551,19 @@ def _generate_tool_reply(
             ),
         },
     ]
-    if model_call is generate_json:
-        raw_output = model_call(messages, model=model, log_context=log_context)
-    else:
-        raw_output = model_call(messages, model=model)
-    response = validate_agent_response(raw_output)
+    _, response, repaired = _request_model_response(
+        messages,
+        model_call,
+        model,
+        log_context=log_context,
+        allow_repair=model_call is generate_json,
+    )
+    if repaired:
+        log_agent_event(
+            "tool_reply_repaired",
+            log_context,
+            action=action,
+        )
     if response["action"] != "respond" or response["arguments"]:
         raise AgentOutputError("Tool response generation must return a respond action")
     return response["reply"]
@@ -484,18 +583,53 @@ def _guard_action_intent(result, message, history=None):
         }
 
     if action == "availability":
-        stated_city = nlu.find_city(message)
+        prior_user_messages = [
+            item.get("content", "")
+            for item in (history or [])
+            if (
+                isinstance(item, dict)
+                and item.get("role") == "user"
+                and isinstance(item.get("content"), str)
+            )
+        ]
+        customer_context = " ".join([*prior_user_messages, message])
+        stated_entities = nlu.extract_entities(customer_context)
+        stated_city = nlu.find_city(customer_context)
         if not stated_city:
-            return ask_for_city()
+            request_details = []
+            category = stated_entities.get("category") or arguments.get("category")
+            pickup_date = stated_entities.get("pickup_date")
+            if category:
+                request_details.append(f"a {category.upper()}")
+            if pickup_date:
+                request_details.append(f"for {pickup_date}")
+            requested_car = " ".join(request_details)
+            guidance = (
+                f"I can check {requested_car}. Which pickup city should I use?"
+                if requested_car
+                else ask_for_city()["reply"]
+            )
+            if pickup_date and not stated_entities.get("return_date"):
+                guidance += " What return date or rental duration do you need?"
+            return {"action": "respond", "arguments": {}, "reply": guidance}
         arguments["city"] = stated_city
-        category = arguments.get("category")
-        if category and category.casefold() not in text:
-            arguments.pop("category")
+        if stated_entities.get("category"):
+            arguments["category"] = stated_entities["category"]
+        else:
+            arguments.pop("category", None)
         for date_key in ("pickup_date", "return_date"):
-            if date_key in arguments and arguments[date_key] not in message:
-                arguments.pop("pickup_date", None)
-                arguments.pop("return_date", None)
-                break
+            grounded_date = stated_entities.get(date_key)
+            if grounded_date:
+                arguments[date_key] = grounded_date
+            else:
+                arguments.pop(date_key, None)
+        if bool(arguments.get("pickup_date")) != bool(arguments.get("return_date")):
+            missing = "return date or rental duration" if arguments.get("pickup_date") else "pickup date"
+            return {
+                "action": "respond",
+                "arguments": {},
+                "reply": f"What {missing} should I use?",
+            }
     elif action == "memory_save":
         preferences = arguments["preferences"]
         if any(value.casefold() not in text for value in preferences.values()):
@@ -572,28 +706,37 @@ def _guard_action_intent(result, message, history=None):
         customer_context = " ".join([*prior_user_messages, message])
         stated_city = nlu.find_city(customer_context)
         stated_details = nlu.extract_entities(customer_context)
+        if stated_city:
+            arguments["city"] = stated_city
+        else:
+            arguments.pop("city", None)
+        for key in ("pickup_date", "return_date", "category", "transmission"):
+            if key in stated_details:
+                arguments[key] = stated_details[key]
+            else:
+                arguments.pop(key, None)
+        missing = []
         if not stated_city:
-            return {
-                "action": "respond",
-                "arguments": {},
-                "reply": "Which pickup city should I use for the reservation?",
-            }
-        arguments["city"] = stated_city
-        arguments.setdefault("pickup_date", stated_details.get("pickup_date"))
-        arguments.setdefault("return_date", stated_details.get("return_date"))
-        missing = [
-            label
-            for key, label in (
-                ("pickup_date", "pickup date"),
-                ("return_date", "return date"),
-            )
-            if not arguments.get(key)
-        ]
+            missing.append("pickup city")
+        if not stated_details.get("pickup_date"):
+            missing.append("pickup date")
+        if not stated_details.get("return_date"):
+            missing.append("return date or rental duration")
         if missing:
+            requested_vehicle = stated_details.get("category", "car").upper()
+            date_context = (
+                f" for {stated_details['pickup_date']}"
+                if stated_details.get("pickup_date")
+                else ""
+            )
             return {
                 "action": "respond",
                 "arguments": {},
-                "reply": "What " + " and ".join(missing) + " should I use?",
+                "reply": (
+                    f"To reserve a {requested_vehicle}{date_context}, please provide "
+                    + " and ".join(missing)
+                    + "."
+                ),
             }
     return result
 
@@ -780,10 +923,38 @@ def process_message(
             memory=memory,
         )
         try:
-            if use_default_model:
-                raw_output = model_call(messages, model=model, log_context=log_context)
-            else:
-                raw_output = model_call(messages, model=model)
+            raw_output, parsed, repaired = _request_model_response(
+                messages,
+                model_call,
+                model,
+                log_context=log_context if use_default_model else None,
+                allow_repair=use_default_model,
+            )
+        except AgentOutputError as error:
+            write_log({
+                **log_context,
+                "eventType": "MODEL_OUTPUT_VALIDATION",
+                "status": "FAILED",
+                "errorType": type(error).__name__,
+                "validationReason": str(error)[:200],
+            })
+            log_agent_event(
+                "model_output_rejected",
+                log_context,
+                errorType=type(error).__name__,
+                validationReason=str(error)[:200],
+            )
+            log_event(
+                "TASK_FAILED",
+                session_id=session_id,
+                customer_id=customer_id,
+                payload={
+                    "stage": "model_output_validation",
+                    "errorType": type(error).__name__,
+                    "validationReason": str(error)[:200],
+                },
+            )
+            raise
         except Exception as error:
             log_agent_event(
                 "model_call_failed",
@@ -797,31 +968,12 @@ def process_message(
                 payload={"stage": "model_call", "errorType": type(error).__name__},
             )
             raise
-        try:
-            parsed = validate_agent_response(raw_output)
-        except AgentOutputError as error:
-            write_log({
-                **log_context,
-                "eventType": "MODEL_OUTPUT_VALIDATION",
-                "status": "FAILED",
-                "errorType": type(error).__name__,
-                "outputCharacters": len(raw_output) if isinstance(raw_output, str) else None,
-            })
+        if repaired:
             log_agent_event(
-                "model_output_rejected",
+                "model_output_repaired",
                 log_context,
-                errorType=type(error).__name__,
+                action=parsed["action"],
             )
-            log_event(
-                "TASK_FAILED",
-                session_id=session_id,
-                customer_id=customer_id,
-                payload={
-                    "stage": "model_output_validation",
-                    "errorType": type(error).__name__,
-                },
-            )
-            raise
         write_log({
             **log_context,
             "eventType": "MODEL_OUTPUT_VALIDATION",

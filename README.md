@@ -10,7 +10,7 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-ollama pull gemma:latest
+ollama pull gemma:2b
 streamlit run streamlit_app.py
 ```
 
@@ -19,11 +19,13 @@ The Streamlit app starts at the local URL shown in the terminal, usually
 use a different installed model, or `OLLAMA_BASE_URL` to use another Ollama
 server. No API key is required and chat prompts stay on the configured Ollama
 server. The sample inventory is in `data/cars.json`; availability results are
-not location- or date-specific. Submitted messages appear immediately with a
-typing indicator while model-backed requests run. Greetings, pickup-city
-follow-ups, and unsupported booking/cancellation questions are handled locally;
-other requests use the configured model. Inference speed depends on model size
-and hardware; `OLLAMA_MODEL` can select another installed model.
+not location- or date-specific. Every chat turn uses the configured model;
+tool results are passed back to the model to create customer-facing replies.
+There is no rule-based reply fallback if Ollama is unavailable. Set
+`SERVICEMATE_LLM_TIMEOUT_SECONDS` to change the request timeout (default 60
+seconds). The model is kept loaded for 10 minutes and generated replies are
+limited to 128 tokens. Inference speed still depends on model size and hardware;
+`OLLAMA_MODEL` can select another installed model.
 
 ## Customer memory
 
@@ -55,17 +57,16 @@ the model, prompt/completion/total token counts when provided, and latency.
 Tool events include sanitized inputs/results, status, latency, attempt number,
 and retry count.
 
-Tool calls use a simulated 20% transient failure rate per attempt by default.
+Tool calls use a simulated 0% transient failure rate per attempt by default.
 They retry with a short backoff for at most three attempts (two retries); after
 three consecutive failures the tool circuit opens, the failure and customer
 notification are logged, and the assistant returns a graceful message. Set
-`SERVICEMATE_BACKEND_FAILURE_RATE=0` to disable simulated failures for a clean
-demo run, or choose another value from 0 to 1.
+`SERVICEMATE_BACKEND_FAILURE_RATE` to a value from 0 to 1 to demonstrate
+transient failures and retries.
 
 Dashboard analytics (LLM/tool calls, tool success/failure rates, average
 latency, token totals, memory events, retries, bookings, and cancellations)
-are calculated from the JSONL evidence file. Booking and cancellation counts
-remain zero while those actions are unsupported.
+are calculated from the JSONL evidence file.
 
 The dashboard's **Recent structured log events** panel shows recent records;
 use **Download unedited JSONL evidence** to save the complete file. In the
@@ -83,6 +84,7 @@ $env:SERVICEMATE_VARIANT_ID = "V01"
 $env:SERVICEMATE_PROGRAM_VERSION = "git-commit-or-release-tag"
 $env:SERVICEMATE_LOG_PATH = "logs\assignment-final.jsonl"
 $env:SERVICEMATE_BACKEND_FAILURE_RATE = "0"
+$env:SERVICEMATE_LLM_TIMEOUT_SECONDS = "30"
 streamlit run streamlit_app.py
 ```
 
@@ -105,12 +107,15 @@ flowchart TD
     Ollama --> Validate[validate_agent_response]
     Validate --> Route[_route_action]
     Route -->|availability| Tool[chat_service.check_car_availability]
+    Route -->|reserve/cancel| Reservations[SQLite reservations]
     Route -->|save/read/forget| Memory[SQLite CustomerMemory]
-    Route --> UI
+    Reservations --> FinalReply[LLM-generated customer reply]
+    Tool --> FinalReply
+    FinalReply --> UI
 ```
 
-The booking and cancellation actions are explicitly unsupported and are routed
-to a clarification response.
+The model requests booking or cancellation actions through the validated tool
+contract; database tools enforce availability and reservation ownership.
 
 ## Prompt evaluation
 
